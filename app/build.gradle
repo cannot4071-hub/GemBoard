@@ -8,10 +8,16 @@ android {
         targetSdk 37   // Android 17
         versionCode 1
         versionName 'v1.0.0.0-rc1'
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
     externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt' } }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
+}
+
+dependencies {
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    androidTestImplementation 'junit:junit:4.13.2'
 }
