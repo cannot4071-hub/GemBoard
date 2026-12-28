@@ -20,19 +20,48 @@ jobs:
       - uses: gradle/actions/setup-gradle@v5
         with:
           gradle-version: '9.6.0'   # the repo has no ./gradlew
-      - run: gradle assembleDebug assembleDebugAndroidTest --stacktrace
+      - name: Build and sign
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          SUFFIX=""
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            export KEYSTORE_FILE="$RUNNER_TEMP/release.jks"
+            echo "$KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
+          else
+            echo "::warning::No signing secrets; this APK uses a throwaway key. Do not ship it."
+            SUFFIX="-TEST-SIGNED"
+          fi
+          gradle assembleRelease assembleDebug assembleDebugAndroidTest --stacktrace
+          # The APK for users, named like App Drawer's: gemboard-<version>.apk
+          VERSION=$(sed -n "s/.*versionName '\([^']*\)'.*/\1/p" app/build.gradle)
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk "dist/gemboard-$VERSION$SUFFIX.apk"
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs dist/*.apk
       - name: The keyboard must ask for no permissions (so it cannot use the network)
         run: |
           aapt2=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/aapt2
-          out=$("$aapt2" dump permissions app/build/outputs/apk/debug/app-debug.apk)
+          out=$("$aapt2" dump permissions dist/*.apk)
           echo "$out"
           if grep -q uses-permission <<<"$out"; then exit 1; fi
       - name: Native library must use only the system CSPRNG
         run: bash ci/check-rng.sh
-      - uses: actions/upload-artifact@v7
+      - name: Upload the APK for users
+        uses: actions/upload-artifact@v7
+        with:
+          name: gemboard-apk
+          path: dist/*.apk
+          if-no-files-found: error
+      - name: Upload the APKs for testing
+        uses: actions/upload-artifact@v7
         with:
           name: apks
-          path: app/build/outputs/apk/
+          path: |
+            app/build/outputs/apk/debug/
+            app/build/outputs/apk/androidTest/
 
   randomness:
     needs: build
@@ -66,3 +95,24 @@ jobs:
           profile: pixel_2
           disable-animations: true
           script: bash ci/run-tests.sh
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: randomness
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: gemboard-apk
+          path: dist
+
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ls dist/*TEST-SIGNED* >/dev/null 2>&1; then
+            echo "::error::Refusing to release a test-signed APK. Add the signing secrets."; exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" dist/*.apk --repo "$GITHUB_REPOSITORY" --generate-notes
