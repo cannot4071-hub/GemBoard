@@ -3,6 +3,8 @@ package app.mrgemstar.keys;
 import android.content.ClipData;
 import android.content.ClipDescription;
 import android.content.ClipboardManager;
+import android.content.Context;
+import android.content.pm.PackageManager;
 import android.inputmethodservice.InputMethodService;
 import android.os.Build;
 import android.os.Handler;
@@ -55,6 +57,7 @@ public class KeyboardService extends InputMethodService implements KeyboardView.
         Window window = getWindow().getWindow();
         if (window != null) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         loadLocked();
+        Native.steady(normalLayout(this));
         Native.start(Native.ABC);
         view = new KeyboardView(this, this);
         currentView = new WeakReference<>(view);
@@ -67,11 +70,34 @@ public class KeyboardService extends InputMethodService implements KeyboardView.
         boolean numbers = type == InputType.TYPE_CLASS_NUMBER || type == InputType.TYPE_CLASS_PHONE
                 || type == InputType.TYPE_CLASS_DATETIME;
         loadLocked();
+        Native.steady(normalLayout(this));
         Native.start(restarting ? Native.KEEP : numbers ? Native.NUM : Native.ABC);
         view.useSujeta(Prefs.get(this, Prefs.SUJETA));
         // No glow over passwords: it would show a watcher where you pressed.
         view.glow = Prefs.get(this, Prefs.GLOW) && !isPassword(info);
         if (!Prefs.get(this, Prefs.CLIPBOARD)) Native.clipClear();
+    }
+
+    /** QWERTY only if allowed here, switched on in Smart Dock, and App Drawer is still there. */
+    private static boolean normalLayout(Context context) {
+        if (!Prefs.get(context, Prefs.DOCK, false) || !Prefs.get(context, Prefs.QWERTY, false)) {
+            return false;
+        }
+        try {
+            context.getPackageManager().getPackageInfo(LayoutProvider.APP_DRAWER, 0);
+            return true;
+        } catch (PackageManager.NameNotFoundException gone) {
+            return false;
+        }
+    }
+
+    /** Applies the choice to a keyboard that is already open. Safe from any thread. */
+    static void layoutChanged(Context context) {
+        new Handler(Looper.getMainLooper()).post(() -> {
+            Native.steady(normalLayout(context));
+            View open = currentView.get();
+            if (open != null) open.invalidate();
+        });
     }
 
     /** Locked clips are in encrypted storage, so they load only after the first unlock. */

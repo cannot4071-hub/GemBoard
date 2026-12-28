@@ -25,7 +25,8 @@ final class Native {
     static native String clip(int index);
     static native void clipClear();
     static native void clipFile(String path);
-    static native View setupScreen(Activity activity, boolean sujeta, boolean glow,
-            boolean clipboard);
+    static native void steady(boolean on);
+    /** Bit n of "on" and "locked" belongs to the switch with id n. */
+    static native View setupScreen(Activity activity, int on, int locked);
     static native void draw(Canvas canvas, Paint font, Paint plain, boolean glow);
 }

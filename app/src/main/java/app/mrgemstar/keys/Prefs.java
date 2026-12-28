@@ -6,7 +6,8 @@ import android.os.Build;
 
 /** Switches, stored where they can be read before the first unlock. */
 final class Prefs {
-    static final String SUJETA = "sujeta", GLOW = "glow", CLIPBOARD = "clipboard";
+    static final String SUJETA = "sujeta", GLOW = "glow", CLIPBOARD = "clipboard",
+            DOCK = "dock", QWERTY = "qwerty";
 
     private Prefs() {}
 
@@ -17,6 +18,10 @@ final class Prefs {
 
     static boolean get(Context context, String name) {
         return prefs(context).getBoolean(name, true);
+    }
+
+    static boolean get(Context context, String name, boolean unset) {
+        return prefs(context).getBoolean(name, unset);
     }
 
     static void set(Context context, String name, boolean on) {

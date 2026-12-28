@@ -1,13 +1,16 @@
-/* The app's setup screen: one scrolling column of real Android widgets, built from C.
- * Each row takes its own height and long text wraps, so nothing can overlap. */
+/* The app's setup screen, built from C to look like App Drawer's Dock Settings: centred
+ * text, the old grey buttons, and ON/OFF sliders with a red or green lock light. */
 #include <jni.h>
 #include <stdarg.h>
 
-enum { ENABLE = 1, CHOOSE, SUJETA, GLOW, CLIPBOARD, WIPE };    /* as in SetupActivity */
+/* As in SetupActivity. A lock light's id is LOCK plus its switch's id. */
+enum { ENABLE = 1, CHOOSE, SUJETA, GLOW, CLIPBOARD, WIPE, DOCK, INFO, LOCK = 100 };
+enum { LEFT = 3, CENTER_VERTICAL = 16, CENTER_HORIZONTAL = 1, CENTER = 17 };    /* Gravity */
 
 static JNIEnv *env;                     /* main thread, valid during setupScreen only */
 static jobject activity, page;
 static float dp;
+static jint switched, held_still;       /* bit n: switch n is on, is locked */
 
 static jobject create(const char *name, const char *signature, ...) {
     jclass c = (*env)->FindClass(env, name);
@@ -32,18 +35,19 @@ static jobject widget(const char *name) {
     return create(name, "(Landroid/content/Context;)V", activity);
 }
 
-static void label(jobject view, const char *method, const char *ascii) {
-    jstring s = (*env)->NewStringUTF(env, ascii);
+static void label(jobject view, const char *method, const char *utf) {
+    jstring s = (*env)->NewStringUTF(env, utf);
     call(view, method, "(Ljava/lang/CharSequence;)V", s);
     (*env)->DeleteLocalRef(env, s);
 }
 
-/* Full width, natural height, with a margin in dp. */
-static void add(jobject view) {
-    jobject size = create("android/widget/LinearLayout$LayoutParams", "(II)V", -1, -2);
-    int m = (int) (6 * dp);
-    call(size, "setMargins", "(IIII)V", m, m, m, m);
-    call(page, "addView", "(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V",
+static int px(int v) { return (int) (v * dp); }
+
+/* Adds a view to a row or column; weight > 0 shares out the leftover width. */
+static void put(jobject parent, jobject view, int width, int height, float weight) {
+    jobject size = create("android/widget/LinearLayout$LayoutParams", "(IIF)V",
+                          width, height, weight);
+    call(parent, "addView", "(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V",
          view, size);
     (*env)->DeleteLocalRef(env, size);
 }
@@ -53,56 +57,70 @@ static void clickable(jobject view, int id) {
     call(view, "setOnClickListener", "(Landroid/view/View$OnClickListener;)V", activity);
 }
 
-static jobject shade(int top, int bottom) {
-    jclass c = (*env)->FindClass(env, "android/graphics/drawable/GradientDrawable$Orientation");
-    jobject down = (*env)->GetStaticObjectField(env, c, (*env)->GetStaticFieldID(env, c,
-            "TOP_BOTTOM", "Landroid/graphics/drawable/GradientDrawable$Orientation;"));
-    jintArray colors = (*env)->NewIntArray(env, 2);
-    const jint both[2] = { top, bottom };
-    (*env)->SetIntArrayRegion(env, colors, 0, 2, both);
-    return create("android/graphics/drawable/GradientDrawable",
-                  "(Landroid/graphics/drawable/GradientDrawable$Orientation;[I)V", down, colors);
-}
-
-static void state(jobject list, int attribute, jobject drawable) {
-    jintArray when = (*env)->NewIntArray(env, attribute ? 1 : 0);
-    if (attribute) (*env)->SetIntArrayRegion(env, when, 0, 1, (const jint *) &attribute);
-    call(list, "addState", "([ILandroid/graphics/drawable/Drawable;)V", when, drawable);
-}
-
-/* The same square grey button, glowing yellow, as on the keyboard. */
-static void button(int id, const char *s) {
-    jobject b = widget("android/widget/Button");
-    jobject face = create("android/graphics/drawable/StateListDrawable", "()V");
-    state(face, 0x010100a7 /* android.R.attr.state_pressed */,
-          shade((int) 0xffffec5a, (int) 0xffffb000));
-    state(face, 0, shade((int) 0xfffafafa, (int) 0xffaaaaaa));
-    call(b, "setBackground", "(Landroid/graphics/drawable/Drawable;)V", face);
-    call(b, "setTextColor", "(I)V", (int) 0xff000000);
-    call(b, "setAllCaps", "(Z)V", JNI_FALSE);
-    call(b, "setMinHeight", "(I)V", (int) (48 * dp));
-    label(b, "setText", s);
-    clickable(b, id);
-    add(b);
-}
-
-/* The classic check box of the app's Theme.Black. */
-static void checkbox(int id, const char *s, jboolean on) {
-    jobject b = widget("android/widget/CheckBox");
-    label(b, "setText", s);
-    call(b, "setTextColor", "(I)V", (int) 0xffffffff);
-    call(b, "setTextSize", "(F)V", 18.0);
-    call(b, "setMinHeight", "(I)V", (int) (48 * dp));
-    call(b, "setChecked", "(Z)V", on);
-    clickable(b, id);
-    add(b);
-}
-
-static void caption(const char *s) {
+/* White centred text with App Drawer's spacing. */
+static jobject text(const char *s, double size) {
     jobject t = widget("android/widget/TextView");
     label(t, "setText", s);
-    call(t, "setTextColor", "(I)V", (int) 0xffcccccc);
-    add(t);
+    call(t, "setTextSize", "(F)V", size);
+    call(t, "setTextColor", "(I)V", (int) 0xffffffff);
+    call(t, "setGravity", "(I)V", CENTER);
+    call(t, "setPadding", "(IIII)V", px(12), px(8), px(12), px(8));
+    return t;
+}
+
+/* The theme's own button, only as wide as its words. */
+static void button(int id, const char *s) {
+    jobject b = widget("android/widget/Button");
+    label(b, "setText", s);
+    call(b, "setAllCaps", "(Z)V", JNI_FALSE);
+    clickable(b, id);
+    put(page, b, -2, -2, 0);
+}
+
+/* Title, optional info sign, two-position slider, ON or OFF, lock light. */
+static void on_off(int id, const char *title, int info) {
+    int on = (switched >> id) & 1, locked = (held_still >> id) & 1;
+    jobject line = widget("android/widget/LinearLayout");
+    call(line, "setGravity", "(I)V", CENTER_VERTICAL);
+    call(line, "setPadding", "(IIII)V", 0, px(16), 0, 0);
+
+    jobject name = text(title, 16);
+    call(name, "setGravity", "(I)V", LEFT);
+    put(line, name, 0, -2, 1);
+    if (info) {
+        jobject i = text("\xe2\x93\x98" /* circled i */, 22);
+        call(i, "setPadding", "(IIII)V", 0, 0, 0, 0);
+        label(i, "setContentDescription", "About this setting");
+        clickable(i, INFO);
+        put(line, i, px(36), px(48), 0);
+    }
+
+    jobject state = text(on ? "ON" : "OFF", 16);
+    jobject bar = widget("android/widget/SeekBar");
+    call(bar, "setMax", "(I)V", 1);
+    call(bar, "setProgress", "(I)V", on);
+    call(bar, "setPadding", "(IIII)V", px(16), px(12), px(16), px(12));
+    call(bar, "setId", "(I)V", id);
+    call(bar, "setTag", "(Ljava/lang/Object;)V", state);
+    call(bar, "setEnabled", "(Z)V", !locked);
+    label(bar, "setContentDescription", title);
+    call(bar, "setOnSeekBarChangeListener",
+         "(Landroid/widget/SeekBar$OnSeekBarChangeListener;)V", activity);
+    put(line, bar, px(96), -2, 0);
+    put(line, state, px(56), -2, 0);
+
+    jobject led = widget("app/mrgemstar/keys/LockLed");
+    call(led, "show", "(Z)V", locked);
+    call(led, "setTag", "(Ljava/lang/Object;)V", bar);
+    clickable(led, LOCK + id);
+    put(line, led, px(48), -2, 0);
+    put(page, line, -1, -2, 0);
+
+    (*env)->DeleteLocalRef(env, line);
+    (*env)->DeleteLocalRef(env, name);
+    (*env)->DeleteLocalRef(env, state);
+    (*env)->DeleteLocalRef(env, bar);
+    (*env)->DeleteLocalRef(env, led);
 }
 
 static float density(void) {
@@ -117,31 +135,35 @@ static float density(void) {
 }
 
 JNIEXPORT jobject JNICALL Java_app_mrgemstar_keys_Native_setupScreen(JNIEnv *e, jclass cls,
-        jobject owner, jboolean sujeta, jboolean glow, jboolean clipboard) {
+        jobject owner, jint on, jint locked) {
     env = e;
     activity = owner;
+    switched = on;
+    held_still = locked;
     dp = density();
     page = widget("android/widget/LinearLayout");
     call(page, "setOrientation", "(I)V", 1 /* vertical */);
+    call(page, "setGravity", "(I)V", CENTER_HORIZONTAL);
 
+    put(page, text("GemBoard", 18), -2, -2, 0);
     button(ENABLE, "1. Turn on GemBoard");
     button(CHOOSE, "2. Make it your keyboard");
     jobject field = widget("android/widget/EditText");
     label(field, "setHint", "Type here to try it");
-    add(field);
-    checkbox(SUJETA, "Use Sujeta font", sujeta);
-    checkbox(GLOW, "Keys glow when pressed", glow);
-    checkbox(CLIPBOARD, "Clipboard history", clipboard);
-    caption("Recent clips stay in memory and are deleted after 1 hour. "
-            "Clips you lock are saved on this phone until you unlock them.");
+    put(page, field, -1, -2, 0);
+    on_off(SUJETA, "Use Sujeta font", 0);
+    on_off(GLOW, "Keys glow when pressed", 0);
+    on_off(DOCK, "Use normal layout thru Smart Dock", 1);
+    on_off(CLIPBOARD, "Clipboard history", 0);
+    put(page, text("Recent clips stay in memory and are deleted after 1 hour. "
+                   "Clips you lock are saved on this phone until you unlock them.", 12), -1, -2, 0);
     button(WIPE, "Wipe recent clips (locked ones stay)");
-    caption("No internet permission. No dictionary, no learning, no analytics. "
-            "Only clips you lock are saved.");
+    put(page, text("No internet permission. No dictionary, no learning, no analytics. "
+                   "Only clips you lock are saved.", 12), -1, -2, 0);
 
     jobject scroll = widget("android/widget/ScrollView");
     call(scroll, "setFitsSystemWindows", "(Z)V", JNI_TRUE);
-    call(scroll, "setBackground", "(Landroid/graphics/drawable/Drawable;)V",
-         create("app/mrgemstar/keys/GlossDrawable", "()V"));
+    call(scroll, "setFillViewport", "(Z)V", JNI_TRUE);
     call(scroll, "addView", "(Landroid/view/View;)V", page);
     return scroll;
 }

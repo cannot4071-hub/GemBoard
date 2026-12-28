@@ -1,22 +1,33 @@
 package app.mrgemstar.keys;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.view.View;
 import android.view.inputmethod.InputMethodManager;
-import android.widget.CheckBox;
+import android.widget.SeekBar;
+import android.widget.TextView;
 
-/** setup.c builds the screen; this only reacts to taps. */
-public class SetupActivity extends Activity implements View.OnClickListener {
+/** setup.c builds the screen; this only reacts to taps and sliders. */
+public class SetupActivity extends Activity
+        implements View.OnClickListener, SeekBar.OnSeekBarChangeListener {
     /* Keep in step with setup.c. */
-    private static final int ENABLE = 1, CHOOSE = 2, SUJETA = 3, GLOW = 4, CLIPBOARD = 5, WIPE = 6;
+    private static final int ENABLE = 1, CHOOSE = 2, SUJETA = 3, GLOW = 4, CLIPBOARD = 5, WIPE = 6,
+            DOCK = 7, INFO = 8, LOCK = 100;
+    private static final String[] SWITCHES = {null, null, null,
+            Prefs.SUJETA, Prefs.GLOW, Prefs.CLIPBOARD, null, Prefs.DOCK};
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
-        setContentView(Native.setupScreen(this, Prefs.get(this, Prefs.SUJETA),
-                Prefs.get(this, Prefs.GLOW), Prefs.get(this, Prefs.CLIPBOARD)));
+        int on = 0, locked = 0;
+        for (int id = 0; id < SWITCHES.length; id++) {
+            if (SWITCHES[id] == null) continue;
+            if (Prefs.get(this, SWITCHES[id], id != DOCK)) on |= 1 << id;
+            if (Prefs.get(this, "lock_" + id, false)) locked |= 1 << id;
+        }
+        setContentView(Native.setupScreen(this, on, locked));
     }
 
     @Override public void onClick(View v) {
@@ -28,11 +39,35 @@ public class SetupActivity extends Activity implements View.OnClickListener {
             input.showInputMethodPicker();
         } else if (id == WIPE) {
             Native.clipClear();
+        } else if (id == INFO) {
+            new AlertDialog.Builder(this, AlertDialog.THEME_TRADITIONAL)
+                    .setMessage("To use this feature, you need App Drawer (app.mrgemstar.appdrawer)")
+                    .setPositiveButton("OK", null)
+                    .show();
+        } else if (id >= LOCK) {
+            String key = "lock_" + (id - LOCK);
+            boolean locked = !Prefs.get(this, key, false);
+            Prefs.set(this, key, locked);
+            ((View) v.getTag()).setEnabled(!locked);
+            ((LockLed) v).show(locked);
+        }
+    }
+
+    @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+        boolean on = progress == 1;
+        ((TextView) bar.getTag()).setText(on ? "ON" : "OFF");
+        int id = bar.getId();
+        Prefs.set(this, SWITCHES[id], on);
+        if (id == DOCK) {
+            if (!on) Prefs.set(this, Prefs.QWERTY, false); // next time starts shuffled
+            KeyboardService.layoutChanged(getApplicationContext());
         } else {
-            String name = id == SUJETA ? Prefs.SUJETA : id == GLOW ? Prefs.GLOW : Prefs.CLIPBOARD;
-            Prefs.set(this, name, ((CheckBox) v).isChecked());
             View field = getCurrentFocus();
+            InputMethodManager input = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
             if (field != null) input.restartInput(field); // applies to an open keyboard
         }
     }
+
+    @Override public void onStartTrackingTouch(SeekBar bar) {}
+    @Override public void onStopTrackingTouch(SeekBar bar) {}
 }

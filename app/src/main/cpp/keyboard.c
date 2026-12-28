@@ -41,6 +41,7 @@ static const char *const ORDER[GROUPS] = {
 static char set[GROUPS][27];
 static Key keys[MAX_KEYS];
 static int nkeys, panel, shift, selecting;
+static int steady;                      /* normal QWERTY: nothing is shuffled */
 static int held[10];                    /* key index + 1 under each pointer */
 static float width, height, dp = 1;
 static int64_t shuffled_at;
@@ -58,6 +59,7 @@ static int64_t now(clockid_t clock) {
 }
 
 static void shuffle_group(int g) {
+    if (steady) return;
     for (uint32_t i = (uint32_t) strlen(set[g]) - 1; i > 0; i--) {
         uint32_t j = arc4random_uniform(i + 1);
         char c = set[g][i];
@@ -364,6 +366,20 @@ FN(void, start)(JNIEnv *env, jclass cls, jint p) {
     open_panel(p < 0 ? panel : p);
 }
 
+/* Switches between the normal QWERTY layout and shuffling, at once. */
+FN(void, steady)(JNIEnv *env, jclass cls, jboolean on) {
+    if (steady == !!on) return;
+    steady = !!on;
+    if (!set[0][0]) return;
+    for (int g = 0; g < GROUPS; g++) {
+        strcpy(set[g], ORDER[g]);
+        shuffle_group(g);
+    }
+    memset(held, 0, sizeof held);
+    build();
+    shuffled_at = now(CLOCK_MONOTONIC);
+}
+
 FN(jint, down)(JNIEnv *env, jclass cls, jint pointer, jfloat x, jfloat y, jlong time) {
     int i = 0;
     /* The gaps between keys belong to the nearest key, so no tap is lost there. */
@@ -400,7 +416,8 @@ FN(jint, down)(JNIEnv *env, jclass cls, jint pointer, jfloat x, jfloat y, jlong 
             shuffle_group(k.group);
             if (k.group == LETTERS && shift == 1) shift = 0;
             build();
-            shuffled_at = now(CLOCK_MONOTONIC);
+            /* Keys that did not move must not reject a fast second finger. */
+            if (!steady) shuffled_at = now(CLOCK_MONOTONIC);
         }
         return k.code;
     }
