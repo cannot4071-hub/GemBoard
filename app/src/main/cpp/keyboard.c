@@ -3,6 +3,8 @@
 #include <ctype.h>
 #include <jni.h>
 #include <stdint.h>
+#include <stdio.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -11,9 +13,15 @@
 #define COUNT(a) ((int) (sizeof(a) / sizeof((a)[0])))
 
 enum { ABC, SYM, SYM2, NUM, EDIT, EMOJI, CLIP };
-/* Negative codes are commands. Keep in step with Native.java. */
-enum { SHIFT = -1, DEL = -2, ENTER = -3, PANEL = -10, LEFT = -20, RIGHT, UP, DOWN, HOME, END,
-       SELECT, SELALL, CUT, COPY, PASTE, WIPE = -31, CLIP0 = -100 };
+/* Negative codes are commands. Every value is written out, because an enum left to
+ * itself counts upwards and these go down. Keep in step with Native.java. */
+enum { SHIFT = -1, DEL = -2, ENTER = -3, PANEL = -10,
+       LEFT = -20, RIGHT = -21, UP = -22, DOWN = -23, HOME = -24, END = -25,
+       SELECT = -26, SELALL = -27, CUT = -28, COPY = -29, PASTE = -30,
+       WIPE = -31, RECENT_TAB = -32, LOCKED_TAB = -33,
+       CLIP0 = -100, KEPT0 = -120, LOCK0 = -200, UNLOCK0 = -220 };
+enum { PLAIN, HELD, KEPT };                 /* how a key is painted */
+#define KEPT_AT (CLIP0 - KEPT0)             /* clip(i): locked clips start here */
 enum { DIGITS, LETTERS, MARKS1, MARKS2, GROUPS, FIXED = -1 };
 
 #define MAX_KEYS 48
@@ -23,8 +31,8 @@ enum { DIGITS, LETTERS, MARKS1, MARKS2, GROUPS, FIXED = -1 };
 
 typedef struct {
     float l, t, r, b;
-    int code, group, slot, len;
-    jchar label[24];
+    int code, group, slot, len, style, note_len;
+    jchar label[24], note[24];          /* note: small second line */
 } Key;
 
 static const char *const ORDER[GROUPS] = {
@@ -37,8 +45,11 @@ static int held[10];                    /* key index + 1 under each pointer */
 static float width, height, dp = 1;
 static int64_t shuffled_at;
 
-static struct { jchar text[CLIP_MAX]; int len; int64_t at; } clips[CLIPS];
-static int nclips;
+typedef struct { jchar text[CLIP_MAX]; int len; int64_t at; } Clip;
+static Clip clips[CLIPS];               /* recent: RAM only, deleted after CLIP_LIFE */
+static Clip kept[CLIPS];                /* locked: also saved to kept_path */
+static int nclips, nkept, locked_tab;
+static char kept_path[512];
 
 static int64_t now(clockid_t clock) {
     struct timespec t;
@@ -55,7 +66,7 @@ static void shuffle_group(int g) {
     }
 }
 
-/* ---- clipboard: RAM only, never written to storage ---- */
+/* ---- clipboard: only clips the user locks are ever written to storage ---- */
 
 static void wipe(int from) {
     for (int i = from; i < nclips; i++) memset(&clips[i], 0, sizeof clips[i]);
@@ -66,6 +77,90 @@ static void expire(void) {
     int64_t t = now(CLOCK_BOOTTIME);
     for (int i = 0; i < nclips; i++)
         if (t - clips[i].at > CLIP_LIFE) { wipe(i); break; }    /* newest first */
+}
+
+static int same(const Clip *c, const jchar *text, int len) {
+    return c->len == len && !memcmp(c->text, text, len * sizeof *text);
+}
+
+static void remove_at(Clip *list, int *n, int i) {
+    memmove(&list[i], &list[i + 1], (--*n - i) * sizeof *list);
+    memset(&list[*n], 0, sizeof *list);
+}
+
+/* Puts a clip at the front, dropping a duplicate or, when full, the oldest one. */
+static void push_recent(const jchar *text, int len) {
+    int at = 0;
+    while (at < nclips && !same(&clips[at], text, len)) at++;
+    if (at == nclips) {
+        if (nclips < CLIPS) nclips++;
+        at = nclips - 1;
+    }
+    memmove(&clips[1], &clips[0], at * sizeof clips[0]);
+    memset(&clips[0], 0, sizeof clips[0]);
+    memcpy(clips[0].text, text, len * sizeof *text);
+    clips[0].len = len;
+    clips[0].at = now(CLOCK_BOOTTIME);
+}
+
+/* Writes a temporary file first, so a crash cannot damage the old one. Returns 1 on success. */
+static int save_kept(void) {
+    if (!kept_path[0]) return 0;
+    char tmp[sizeof kept_path + 4];
+    snprintf(tmp, sizeof tmp, "%s.tmp", kept_path);
+    FILE *f = fopen(tmp, "wb");
+    if (!f) return 0;
+    int ok = fwrite("GBL1", 1, 4, f) == 4 && fwrite(&nkept, sizeof nkept, 1, f) == 1;
+    for (int i = 0; ok && i < nkept; i++)
+        ok = fwrite(&kept[i].len, sizeof kept[i].len, 1, f) == 1
+                && fwrite(kept[i].text, sizeof(jchar), kept[i].len, f) == (size_t) kept[i].len;
+    ok = ok && !fflush(f) && !fsync(fileno(f));
+    ok = !fclose(f) && ok;
+    if (ok) ok = !rename(tmp, kept_path);
+    if (!ok) remove(tmp);
+    return ok;
+}
+
+static void load_kept(void) {
+    FILE *f = fopen(kept_path, "rb");
+    if (!f) return;
+    char magic[4];
+    int n = 0;
+    nkept = 0;
+    if (fread(magic, 1, 4, f) == 4 && !memcmp(magic, "GBL1", 4)
+            && fread(&n, sizeof n, 1, f) == 1 && n >= 0 && n <= CLIPS) {
+        while (nkept < n) {
+            Clip *c = &kept[nkept];
+            if (fread(&c->len, sizeof c->len, 1, f) != 1 || c->len < 1 || c->len > CLIP_MAX
+                    || fread(c->text, sizeof(jchar), c->len, f) != (size_t) c->len) break;
+            nkept++;
+        }
+    }
+    fclose(f);
+}
+
+/* Moves a recent clip to the locked list, only if it could really be saved. */
+static void lock_clip(int i) {
+    expire();
+    if (i >= nclips || nkept >= CLIPS) return;
+    kept[nkept++] = clips[i];
+    if (save_kept()) remove_at(clips, &nclips, i);
+    else memset(&kept[--nkept], 0, sizeof kept[0]);
+}
+
+/* Back to the recent list, with a fresh hour so it does not vanish at once. */
+static void unlock_clip(int i) {
+    if (i >= nkept) return;
+    Clip c = kept[i];
+    remove_at(kept, &nkept, i);
+    if (save_kept()) {
+        expire();
+        push_recent(c.text, c.len);
+    } else {
+        memmove(&kept[i + 1], &kept[i], (nkept++ - i) * sizeof kept[0]);
+        kept[i] = c;
+    }
+    memset(&c, 0, sizeof c);
 }
 
 /* ---- layout ---- */
@@ -82,6 +177,8 @@ static Key *add(int row, float x, float w, int code) {
     k->group = FIXED;
     k->slot = -1;
     k->len = 0;
+    k->style = PLAIN;
+    k->note_len = 0;
     return k;
 }
 
@@ -123,13 +220,50 @@ static void bottom(int left, const char *label) {
     word(5, 7.8f, 2.2f, ENTER, "Enter");
 }
 
+/* A toolbar or tab key, shown held down while you are on it. */
+static void tab(int row, float x, float w, int code, const char *s, int here) {
+    Key *k = add(row, x, w, code);
+    text(k, s);
+    if (here) k->style = HELD;
+}
+
+static void note(Key *k, const char *ascii) {
+    for (k->note_len = 0; ascii[k->note_len] && k->note_len < COUNT(k->note); k->note_len++)
+        k->note[k->note_len] = (jchar) ascii[k->note_len];
+}
+
+/* One clipboard entry: tap the text to paste it, the button beside it to lock or unlock. */
+static void clip_cell(int i, const Clip *c, int locked) {
+    int row = 1 + i / 2;
+    float x = i % 2 * 5;
+    Key *k = add(row, x, 3.5f, (locked ? KEPT0 : CLIP0) - i);
+    int n = c->len > 14 ? 14 : c->len;
+    if (n < c->len && (c->text[n - 1] & 0xfc00) == 0xd800) n--;
+    for (k->len = 0; k->len < n; k->len++) {
+        jchar ch = c->text[k->len];
+        k->label[k->len] = ch < 32 ? ' ' : ch;
+    }
+    if (locked) {
+        k->style = KEPT;
+        note(k, "LOCKED - stays");
+        word(row, x + 3.5f, 1.5f, UNLOCK0 - i, "Unlock");
+    } else {
+        char left[32];
+        int64_t ms = CLIP_LIFE - (now(CLOCK_BOOTTIME) - c->at);
+        snprintf(left, sizeof left, "deletes in %d min", (int) ((ms + 59999) / 60000));
+        note(k, left);
+        word(row, x + 3.5f, 1.5f, LOCK0 - i, nkept < CLIPS ? "Lock" : "Full");
+    }
+}
+
 static void build(void) {
     nkeys = 0;
-    word(0, 0, 2, PANEL - ABC, "ABC");
-    word(0, 2, 2, PANEL - NUM, "123");
-    word(0, 4, 2, PANEL - EDIT, "Edit");
-    word(0, 6, 2, PANEL - CLIP, "Clip");
+    tab(0, 0, 2, PANEL - ABC, "ABC", panel == ABC);
+    tab(0, 2, 2, PANEL - NUM, "123", panel == NUM || panel == SYM || panel == SYM2);
+    tab(0, 4, 2, PANEL - EDIT, "Edit", panel == EDIT);
+    tab(0, 6, 2, PANEL - CLIP, "Clip", panel == CLIP);
     sign(0, 8, 2, PANEL - EMOJI, 0x263a);
+    if (panel == EMOJI) keys[nkeys - 1].style = HELD;
 
     if (panel == ABC) {
         run(1, 0, 1, DIGITS, 0, 10);
@@ -194,25 +328,21 @@ static void build(void) {
         sign(5, 8, 2, DEL, 0x232b);
     } else {
         expire();
-        for (int i = 0; i < nclips; i++) {
-            Key *k = add(1 + i / 2, i % 2 * 5, 5, CLIP0 - i);
-            int n = clips[i].len > 18 ? 18 : clips[i].len;
-            if (n < clips[i].len && (clips[i].text[n - 1] & 0xfc00) == 0xd800) n--;
-            for (k->len = 0; k->len < n; k->len++) {
-                jchar c = clips[i].text[k->len];
-                k->label[k->len] = c < 32 ? ' ' : c;
-            }
-        }
-        if (!nclips) word(2, 1, 8, 0, "Clipboard is empty");
-        word(5, 0, 2, PANEL - ABC, "ABC");
-        word(5, 2, 6, WIPE, "Wipe history");
-        sign(5, 8, 2, DEL, 0x232b);
+        int n = locked_tab ? nkept : nclips;
+        for (int i = 0; i < n; i++) clip_cell(i, locked_tab ? &kept[i] : &clips[i], locked_tab);
+        if (!n) word(2, 1, 8, 0, locked_tab ? "Nothing is locked" : "No recent clips");
+        word(5, 0, 1.5f, PANEL - ABC, "ABC");
+        tab(5, 1.5f, 2.2f, RECENT_TAB, "Recent", !locked_tab);
+        tab(5, 3.7f, 2.2f, LOCKED_TAB, "Locked", locked_tab);
+        if (!locked_tab) word(5, 5.9f, 2.6f, WIPE, "Wipe recent");
+        sign(5, 8.5f, 1.5f, DEL, 0x232b);
     }
 }
 
 static void open_panel(int p) {
     panel = p;
     selecting = 0;
+    locked_tab = 0;
     memset(held, 0, sizeof held);
     for (int g = 0; g < GROUPS; g++) shuffle_group(g);
     build();
@@ -256,6 +386,15 @@ FN(jint, down)(JNIEnv *env, jclass cls, jint pointer, jfloat x, jfloat y, jlong 
     } else if (k.code == WIPE) {
         wipe(0);
         build();
+    } else if (k.code == RECENT_TAB || k.code == LOCKED_TAB) {
+        locked_tab = k.code == LOCKED_TAB;
+        build();
+    } else if (k.code <= UNLOCK0) {
+        unlock_clip(UNLOCK0 - k.code);
+        build();
+    } else if (k.code <= LOCK0) {
+        lock_clip(LOCK0 - k.code);
+        build();
     } else {
         if (k.group != FIXED) {
             shuffle_group(k.group);
@@ -293,24 +432,32 @@ FN(void, clipAdd)(JNIEnv *env, jclass cls, jstring s) {
     jchar buf[CLIP_MAX];
     (*env)->GetStringRegion(env, s, 0, n, buf);
     expire();
-    int at = 0;
-    while (at < nclips && !(clips[at].len == n && !memcmp(clips[at].text, buf, n * sizeof *buf))) at++;
-    if (at == nclips) {
-        if (nclips < CLIPS) nclips++;
-        at = nclips - 1;
-    }
-    memmove(&clips[1], &clips[0], at * sizeof clips[0]);
-    memset(&clips[0], 0, sizeof clips[0]);
-    memcpy(clips[0].text, buf, n * sizeof *buf);
-    clips[0].len = n;
-    clips[0].at = now(CLOCK_BOOTTIME);
+    int locked = 0;                                 /* already kept: no second copy */
+    for (int i = 0; i < nkept; i++) locked |= same(&kept[i], buf, n);
+    if (!locked) push_recent(buf, n);
     memset(buf, 0, sizeof buf);
     if (panel == CLIP && set[0][0]) build();
 }
 
+/* 0.. are recent clips, KEPT_AT.. are locked ones. */
 FN(jstring, clip)(JNIEnv *env, jclass cls, jint i) {
     expire();
-    return i >= 0 && i < nclips ? (*env)->NewString(env, clips[i].text, clips[i].len) : NULL;
+    const Clip *c = i >= 0 && i < nclips ? &clips[i]
+            : i >= KEPT_AT && i - KEPT_AT < nkept ? &kept[i - KEPT_AT] : NULL;
+    return c ? (*env)->NewString(env, c->text, c->len) : NULL;
+}
+
+/* Where locked clips live. Loads them the first time. */
+FN(void, clipFile)(JNIEnv *env, jclass cls, jstring path) {
+    if (kept_path[0]) return;
+    const char *p = (*env)->GetStringUTFChars(env, path, NULL);
+    if (!p) return;
+    if (strlen(p) < sizeof kept_path) {
+        strcpy(kept_path, p);
+        load_kept();
+    }
+    (*env)->ReleaseStringUTFChars(env, path, p);
+    if (set[0][0]) build();
 }
 
 FN(void, clipClear)(JNIEnv *env, jclass cls) {
@@ -318,24 +465,46 @@ FN(void, clipClear)(JNIEnv *env, jclass cls) {
     if (set[0][0]) build();
 }
 
-static int blend(int a, int b, int i, int n) {
-    int out = 0;
-    for (int s = 0; s < 32; s += 8) {
-        int x = (a >> s) & 255, y = (b >> s) & 255;
-        out |= (int) ((uint32_t) (x + (y - x) * i / n) << s);
-    }
-    return out;
+/* A smooth one-unit-high gradient, stretched over each key when drawn. */
+static jobject gradient(JNIEnv *env, int top, int low) {
+    jclass g = (*env)->FindClass(env, "android/graphics/LinearGradient");
+    jclass m = (*env)->FindClass(env, "android/graphics/Shader$TileMode");
+    jobject clamp = (*env)->GetStaticObjectField(env, m,
+            (*env)->GetStaticFieldID(env, m, "CLAMP", "Landroid/graphics/Shader$TileMode;"));
+    jmethodID make = (*env)->GetMethodID(env, g, "<init>",
+                                         "(FFFFIILandroid/graphics/Shader$TileMode;)V");
+    jobject shader = (*env)->NewObject(env, g, make, 0.0, 0.0, 0.0, 1.0,
+                                       (jint) top, (jint) low, clamp);
+    jobject global = (*env)->NewGlobalRef(env, shader);
+    (*env)->DeleteLocalRef(env, shader);
+    (*env)->DeleteLocalRef(env, clamp);
+    (*env)->DeleteLocalRef(env, m);
+    (*env)->DeleteLocalRef(env, g);
+    return global;
 }
 
 FN(void, draw)(JNIEnv *env, jclass cls, jobject canvas, jobject font, jobject plain, jboolean glow) {
-    static jmethodID rect, str, color, size;
+    static jmethodID rect, str, save, move, scale, restore, color, size, shade, ascent, descent;
+    static jobject face[3], lit;
     if (!rect) {
         jclass c = (*env)->GetObjectClass(env, canvas), p = (*env)->GetObjectClass(env, font);
-        rect = (*env)->GetMethodID(env, c, "drawRect", "(FFFFLandroid/graphics/Paint;)V");
         str = (*env)->GetMethodID(env, c, "drawText",
                                   "(Ljava/lang/String;FFLandroid/graphics/Paint;)V");
+        save = (*env)->GetMethodID(env, c, "save", "()I");
+        move = (*env)->GetMethodID(env, c, "translate", "(FF)V");
+        scale = (*env)->GetMethodID(env, c, "scale", "(FF)V");
+        restore = (*env)->GetMethodID(env, c, "restore", "()V");
         color = (*env)->GetMethodID(env, p, "setColor", "(I)V");
         size = (*env)->GetMethodID(env, p, "setTextSize", "(F)V");
+        shade = (*env)->GetMethodID(env, p, "setShader",
+                                    "(Landroid/graphics/Shader;)Landroid/graphics/Shader;");
+        ascent = (*env)->GetMethodID(env, p, "ascent", "()F");
+        descent = (*env)->GetMethodID(env, p, "descent", "()F");
+        /* The first keyboard's colours: light grey, yellow while held. Green marks locked. */
+        face[PLAIN] = gradient(env, (int) 0xfffafafa, (int) 0xffaaaaaa);
+        face[HELD] = gradient(env, (int) 0xffffec5a, (int) 0xffffb000);
+        face[KEPT] = gradient(env, (int) 0xffd9ffcc, (int) 0xff74bd5c);
+        rect = (*env)->GetMethodID(env, c, "drawRect", "(FFFFLandroid/graphics/Paint;)V");
         (*env)->DeleteLocalRef(env, c);
         (*env)->DeleteLocalRef(env, p);
     }
@@ -343,23 +512,35 @@ FN(void, draw)(JNIEnv *env, jclass cls, jobject canvas, jobject font, jobject pl
         const Key *k = &keys[i];
         int down = 0;
         for (int p = 0; p < COUNT(held); p++) down |= held[p] == i + 1;
-        int top = (int) 0xfff0f0f0, low = (int) 0xffb4b4b4;           /* App Drawer's classic greys */
-        if (down && glow) { top = (int) 0xfffff27a; low = (int) 0xffffa800; }   /* and yellow */
-        float step = (k->b - k->t) / 8;
-        for (int s = 0; s < 8; s++) {
-            (*env)->CallVoidMethod(env, font, color, blend(top, low, s, 7));
-            (*env)->CallVoidMethod(env, canvas, rect, k->l, k->t + s * step, k->r,
-                                   k->t + (s + 1) * step, font);
-        }
+        lit = down && glow ? face[HELD] : face[k->style];
+
+        (*env)->CallVoidMethod(env, font, color, (int) 0xff000000);
+        jobject old = (*env)->CallObjectMethod(env, font, shade, lit);
+        if (old) (*env)->DeleteLocalRef(env, old);
+        (*env)->CallIntMethod(env, canvas, save);
+        (*env)->CallVoidMethod(env, canvas, move, k->l, k->t);
+        (*env)->CallVoidMethod(env, canvas, scale, 1.0, k->b - k->t);
+        (*env)->CallVoidMethod(env, canvas, rect, 0.0, 0.0, k->r - k->l, 1.0, font);
+        (*env)->CallVoidMethod(env, canvas, restore);
+        old = (*env)->CallObjectMethod(env, font, shade, NULL);
+        if (old) (*env)->DeleteLocalRef(env, old);
+
         /* Symbols stay in the system font: Sujeta's braces look like brackets. */
         jchar first = k->len ? k->label[0] : 0;
         jobject paint = first < 128 && (k->len > 1 || isalnum(first)) ? font : plain;
-        float px = (k->len > 2 ? 14 : 20) * dp;
-        (*env)->CallVoidMethod(env, paint, color, (int) 0xff000000);
-        (*env)->CallVoidMethod(env, paint, size, px);
-        jstring s = (*env)->NewString(env, k->label, k->len);
-        (*env)->CallVoidMethod(env, canvas, str, s, (k->l + k->r) / 2,
-                               (k->t + k->b) / 2 + px * .35f, paint);
-        (*env)->DeleteLocalRef(env, s);
+        float cx = (k->l + k->r) / 2, cy = (k->t + k->b) / 2;
+        for (int line = 0; line < (k->note_len ? 2 : 1); line++) {
+            float px = (line ? 10 : k->len > 2 ? 14 : 20) * dp;
+            jobject pen = line ? plain : paint;
+            (*env)->CallVoidMethod(env, pen, color, (int) 0xff000000);
+            (*env)->CallVoidMethod(env, pen, size, px);
+            float middle = k->note_len ? cy + (line ? 9 : -6) * dp : cy;
+            float y = middle - ((*env)->CallFloatMethod(env, pen, ascent)
+                                + (*env)->CallFloatMethod(env, pen, descent)) / 2;
+            jstring s = (*env)->NewString(env, line ? k->note : k->label,
+                                          line ? k->note_len : k->len);
+            (*env)->CallVoidMethod(env, canvas, str, s, cx, y, pen);
+            (*env)->DeleteLocalRef(env, s);
+        }
     }
 }

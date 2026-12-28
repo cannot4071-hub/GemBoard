@@ -4,11 +4,14 @@ import android.content.ClipData;
 import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.inputmethodservice.InputMethodService;
+import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PersistableBundle;
 import android.os.SystemClock;
+import android.os.UserManager;
 import android.text.InputType;
+import android.text.TextUtils;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.Window;
@@ -16,6 +19,7 @@ import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 
+import java.io.File;
 import java.lang.ref.WeakReference;
 
 /** The parts Android only offers to Java: the input method, its text field and the clipboard. */
@@ -50,6 +54,7 @@ public class KeyboardService extends InputMethodService implements KeyboardView.
         // Block screenshots and screen recording of the keyboard window.
         Window window = getWindow().getWindow();
         if (window != null) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        loadLocked();
         Native.start(Native.ABC);
         view = new KeyboardView(this, this);
         currentView = new WeakReference<>(view);
@@ -61,11 +66,19 @@ public class KeyboardService extends InputMethodService implements KeyboardView.
         int type = info.inputType & InputType.TYPE_MASK_CLASS;
         boolean numbers = type == InputType.TYPE_CLASS_NUMBER || type == InputType.TYPE_CLASS_PHONE
                 || type == InputType.TYPE_CLASS_DATETIME;
+        loadLocked();
         Native.start(restarting ? Native.KEEP : numbers ? Native.NUM : Native.ABC);
         view.useSujeta(Prefs.get(this, Prefs.SUJETA));
         // No glow over passwords: it would show a watcher where you pressed.
         view.glow = Prefs.get(this, Prefs.GLOW) && !isPassword(info);
         if (!Prefs.get(this, Prefs.CLIPBOARD)) Native.clipClear();
+    }
+
+    /** Locked clips are in encrypted storage, so they load only after the first unlock. */
+    private void loadLocked() {
+        if (Build.VERSION.SDK_INT >= 24
+                && !((UserManager) getSystemService(USER_SERVICE)).isUserUnlocked()) return;
+        Native.clipFile(new File(getFilesDir(), "locked.bin").getPath());
     }
 
     @Override public void onFinishInputView(boolean finishing) {
@@ -92,7 +105,7 @@ public class KeyboardService extends InputMethodService implements KeyboardView.
         ClipData clip = ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).getPrimaryClip();
         if (clip == null || clip.getItemCount() == 0) return;
         ClipDescription about = clip.getDescription();
-        PersistableBundle extras = android.os.Build.VERSION.SDK_INT >= 24 ? about.getExtras() : null;
+        PersistableBundle extras = Build.VERSION.SDK_INT >= 24 ? about.getExtras() : null;
         // Password managers mark secrets with this (ClipDescription.EXTRA_IS_SENSITIVE).
         if (extras != null && extras.getBoolean("android.content.extra.IS_SENSITIVE")) return;
         CharSequence text = clip.getItemAt(0).getText();
@@ -148,10 +161,24 @@ public class KeyboardService extends InputMethodService implements KeyboardView.
 
     /** Cursor movement; holds Shift while "Select" is on. */
     private void move(InputConnection input, int key) {
+        if (wouldLeaveField(input, key)) return;
         long now = SystemClock.uptimeMillis();
         int meta = Native.selecting() ? KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON : 0;
         input.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, key, 0, meta));
         input.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, key, 0, meta));
+    }
+
+    /**
+     * An arrow that cannot move the cursor is passed on by Android to the screen, which
+     * jumps to another control. So at the start or end of the text, send nothing.
+     */
+    private static boolean wouldLeaveField(InputConnection input, int key) {
+        boolean back = key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_UP;
+        boolean on = key == KeyEvent.KEYCODE_DPAD_RIGHT || key == KeyEvent.KEYCODE_DPAD_DOWN;
+        if (!back && !on || Native.selecting()) return false;
+        if (!TextUtils.isEmpty(input.getSelectedText(0))) return false;
+        CharSequence next = back ? input.getTextBeforeCursor(1, 0) : input.getTextAfterCursor(1, 0);
+        return next != null && next.length() == 0;
     }
 
     /** Search, Go, Send and so on where the app asks for it, otherwise a new line. */

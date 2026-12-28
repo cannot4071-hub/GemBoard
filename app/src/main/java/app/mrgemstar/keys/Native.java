@@ -1,9 +1,11 @@
 package app.mrgemstar.keys;
 
+import android.app.Activity;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.view.View;
 
-/** The C core (keyboard.c). Main thread only. */
+/** The C core (keyboard.c and setup.c). Main thread only. */
 final class Native {
     static { System.loadLibrary("gemboard"); }
     private Native() {}
@@ -22,5 +24,8 @@ final class Native {
     static native void clipAdd(String text);
     static native String clip(int index);
     static native void clipClear();
+    static native void clipFile(String path);
+    static native View setupScreen(Activity activity, boolean sujeta, boolean glow,
+            boolean clipboard);
     static native void draw(Canvas canvas, Paint font, Paint plain, boolean glow);
 }

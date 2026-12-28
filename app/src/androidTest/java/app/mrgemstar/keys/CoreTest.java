@@ -33,6 +33,37 @@ public class CoreTest {
         });
     }
 
+    @Test public void lockedClipSurvivesWipe() {
+        onMain(() -> {
+            Native.clipFile(new java.io.File(InstrumentationRegistry.getInstrumentation()
+                    .getTargetContext().getCacheDir(), "locked-test.bin").getPath());
+            Native.layout(1000, 700, 2.5f);
+            Native.start(Native.ABC);
+            Native.clipClear();
+            Native.clipAdd("keep me");
+            tap(Native.PANEL - 6);
+            tap(-200); // Lock
+            Native.clipClear();
+            assertTrue("locked clip kept", "keep me".equals(Native.clip(20)));
+            tap(-33);  // Locked tab
+            tap(-220); // Unlock
+            assertTrue("back in recent", "keep me".equals(Native.clip(0)));
+            Native.clipClear();
+        });
+    }
+
+    @Test public void editKeysSendTheirOwnCodes() {
+        onMain(() -> {
+            Native.layout(1000, 700, 2.5f);
+            Native.start(Native.ABC);
+            tap(Native.PANEL - 4);
+            for (int code : new int[] {Native.LEFT, Native.RIGHT, Native.UP, Native.DOWN,
+                    Native.HOME, Native.END, Native.SELALL, Native.CUT, Native.COPY, Native.PASTE}) {
+                assertTrue("wrong code " + code, tap(code) == code);
+            }
+        });
+    }
+
     @Test public void everyPanelOpens() {
         onMain(() -> {
             Native.layout(1000, 700, 2.5f);

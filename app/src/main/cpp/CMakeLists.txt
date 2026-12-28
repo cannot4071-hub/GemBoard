@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22.1)
 project(gemboard C)
-add_library(gemboard SHARED shuffle.c keyboard.c)
+add_library(gemboard SHARED shuffle.c keyboard.c setup.c)
 target_compile_options(gemboard PRIVATE -O2 -fvisibility=hidden -Wall -Wextra -Wno-unused-parameter)
 target_link_options(gemboard PRIVATE -Wl,-z,max-page-size=16384)
