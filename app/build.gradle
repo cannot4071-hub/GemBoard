@@ -1,0 +1,17 @@
+plugins { id 'com.android.application' }
+android {
+    namespace 'app.mrgemstar.keys'
+    compileSdk 37
+    defaultConfig {
+        applicationId 'app.mrgemstar.keys'
+        minSdk 21      // Android 5.0
+        targetSdk 37   // Android 17
+        versionCode 1
+        versionName 'v1.0.0.0-rc1'
+    }
+    externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt' } }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
