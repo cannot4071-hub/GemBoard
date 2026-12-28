@@ -9,7 +9,7 @@ run() {
   local out
   out=$(adb shell am instrument -w "$@" "$RUNNER" | tr -d '\r')
   echo "$out"
-  grep -qE '^OK \([1-9]' <<<"$out" || { adb logcat -d | tail -200; exit 1; }
+  grep -qE '^OK \([1-9]' <<<"$out" || { adb logcat -d | tail -200; echo "===== TEST OUTPUT ====="; echo "$out"; exit 1; }
 }
 
 run

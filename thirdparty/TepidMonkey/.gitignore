@@ -1,0 +1,6 @@
+# Keep only the font files and their required ReadMe in this folder.
+*
+!.gitignore
+!.gitattributes
+!ReadMe.txt
+!*.ttf

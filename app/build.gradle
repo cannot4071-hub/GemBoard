@@ -10,6 +10,8 @@ android {
         versionName 'v1.0.0.0-rc1'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
+    // Packages the font and its ReadMe straight from thirdparty/.
+    sourceSets { main { assets.srcDir '../thirdparty/TepidMonkey' } }
     externalNativeBuild { cmake { path 'src/main/cpp/CMakeLists.txt' } }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

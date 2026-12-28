@@ -2,19 +2,16 @@ package app.mrgemstar.keys;
 
 import static org.junit.Assert.assertTrue;
 
-import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.Activity;
 import android.app.Instrumentation;
 import android.app.UiAutomation;
 import android.content.Intent;
-import android.graphics.Rect;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.view.InputDevice;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.accessibility.AccessibilityWindowInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 
@@ -39,13 +36,9 @@ public class KeyboardTest {
     private UiAutomation ui;
     private Activity activity;
     private EditText field;
-    private final Rect keyboard = new Rect();
 
     @Before public void openKeyboard() throws Exception {
         ui = instrumentation.getUiAutomation();
-        AccessibilityServiceInfo info = ui.getServiceInfo();
-        info.flags |= AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
-        ui.setServiceInfo(info);
         shell("settings put secure show_ime_with_hard_keyboard 1");
         shell("ime enable " + IME);
         shell("ime set " + IME);
@@ -55,26 +48,33 @@ public class KeyboardTest {
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         field = findField(activity.getWindow().getDecorView());
 
-        for (int attempt = 0; attempt < 60 && keyboard.isEmpty(); attempt++) {
+        boolean shown = false;
+        for (int attempt = 0; attempt < 60 && !shown; attempt++) {
             instrumentation.runOnMainSync(() -> {
                 field.requestFocus();
                 ((InputMethodManager) activity.getSystemService(Activity.INPUT_METHOD_SERVICE))
                         .showSoftInput(field, 0);
             });
             SystemClock.sleep(500);
-            for (AccessibilityWindowInfo window : ui.getWindows()) {
-                if (window.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
-                    window.getBoundsInScreen(keyboard);
-                }
-            }
+            shown = keyCentre("digit0") != null;
         }
-        assertTrue("keyboard never appeared", !keyboard.isEmpty());
+        assertTrue("keyboard never appeared", shown);
         SystemClock.sleep(1500); // let it finish sliding in
-        for (AccessibilityWindowInfo window : ui.getWindows()) {
-            if (window.getType() == AccessibilityWindowInfo.TYPE_INPUT_METHOD) {
-                window.getBoundsInScreen(keyboard);
-            }
-        }
+    }
+
+    /** Screen position of a key, or null while the keyboard is not showing. */
+    private int[] keyCentre(String tag) {
+        int[][] result = new int[1][];
+        instrumentation.runOnMainSync(() -> {
+            View root = KeyboardService.currentView.get();
+            if (root == null || !root.isShown()) return;
+            View key = root.findViewWithTag(tag);
+            if (key.getWidth() == 0 || key.getHeight() == 0) return;
+            int[] at = new int[2];
+            key.getLocationOnScreen(at);
+            result[0] = new int[] {at[0] + key.getWidth() / 2, at[1] + key.getHeight() / 2};
+        });
+        return result[0];
     }
 
     @After public void close() {
@@ -82,21 +82,22 @@ public class KeyboardTest {
     }
 
     @Test public void digitKeyIsUnpredictable() {
-        Randomness.checkTyped("1234567890", tapFirstKey(0, 500));
+        Randomness.checkTyped("1234567890", tapKey("digit0", 500));
     }
 
     @Test public void letterKeyKeepsChanging() {
-        String typed = tapFirstKey(1, 100);
+        String typed = tapKey("letter0", 100);
         Set<Character> distinct = new HashSet<>();
         for (char c : typed.toCharArray()) distinct.add(c);
         assertTrue("PREDICTABLE: " + typed, distinct.size() >= 15);
     }
 
-    /** Taps the leftmost key of a row (rows are 50dp high) and returns the text typed. */
-    private String tapFirstKey(int row, int taps) {
-        float density = activity.getResources().getDisplayMetrics().density;
-        float x = keyboard.left + keyboard.width() / 20f;
-        float y = keyboard.top + (50 * row + 25) * density;
+    /** Taps one key repeatedly and returns the text typed. */
+    private String tapKey(String tag, int taps) {
+        int[] at = keyCentre(tag);
+        assertTrue("keyboard disappeared", at != null);
+        float x = at[0];
+        float y = at[1];
         for (int i = 1; i <= taps; i++) {
             long down = SystemClock.uptimeMillis();
             inject(down, MotionEvent.ACTION_DOWN, x, y);
