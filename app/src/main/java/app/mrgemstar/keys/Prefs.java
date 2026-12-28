@@ -7,7 +7,8 @@ import android.os.Build;
 /** Switches, stored where they can be read before the first unlock. */
 final class Prefs {
     static final String SUJETA = "sujeta", GLOW = "glow", CLIPBOARD = "clipboard",
-            DOCK = "dock", QWERTY = "qwerty";
+            DOCK = "dock", QWERTY = "qwerty",
+            SECURE = "secure";
 
     private Prefs() {}
 

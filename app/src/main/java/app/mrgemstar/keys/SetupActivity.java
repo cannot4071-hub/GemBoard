@@ -15,9 +15,10 @@ public class SetupActivity extends Activity
         implements View.OnClickListener, SeekBar.OnSeekBarChangeListener {
     /* Keep in step with setup.c. */
     private static final int ENABLE = 1, CHOOSE = 2, SUJETA = 3, GLOW = 4, CLIPBOARD = 5, WIPE = 6,
-            DOCK = 7, INFO = 8, LOCK = 100;
+            DOCK = 7, INFO = 8, SECURE = 9, LOCK = 100;
     private static final String[] SWITCHES = {null, null, null,
-            Prefs.SUJETA, Prefs.GLOW, Prefs.CLIPBOARD, null, Prefs.DOCK};
+            Prefs.SUJETA, Prefs.GLOW, Prefs.CLIPBOARD, null, Prefs.DOCK,
+            null, Prefs.SECURE};
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);

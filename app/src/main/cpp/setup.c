@@ -4,7 +4,7 @@
 #include <stdarg.h>
 
 /* As in SetupActivity. A lock light's id is LOCK plus its switch's id. */
-enum { ENABLE = 1, CHOOSE, SUJETA, GLOW, CLIPBOARD, WIPE, DOCK, INFO, LOCK = 100 };
+enum { ENABLE = 1, CHOOSE, SUJETA, GLOW, CLIPBOARD, WIPE, DOCK, INFO, SECURE, LOCK = 100 };
 enum { LEFT = 3, CENTER_VERTICAL = 16, CENTER_HORIZONTAL = 1, CENTER = 17 };    /* Gravity */
 
 static JNIEnv *env;                     /* main thread, valid during setupScreen only */
@@ -154,6 +154,7 @@ JNIEXPORT jobject JNICALL Java_app_mrgemstar_keys_Native_setupScreen(JNIEnv *e, 
     on_off(SUJETA, "Use Sujeta font", 0);
     on_off(GLOW, "Keys glow when pressed", 0);
     on_off(DOCK, "Use normal layout thru Smart Dock", 1);
+    on_off(SECURE, "Block screenshots while the keyboard is open", 0);
     on_off(CLIPBOARD, "Clipboard history", 0);
     put(page, text("Recent clips stay in memory and are deleted after 1 hour. "
                    "Clips you lock are saved on this phone until you unlock them.", 12), -1, -2, 0);

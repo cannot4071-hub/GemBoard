@@ -53,9 +53,7 @@ public class KeyboardService extends InputMethodService implements KeyboardView.
     }
 
     @Override public View onCreateInputView() {
-        // Block screenshots and screen recording of the keyboard window.
-        Window window = getWindow().getWindow();
-        if (window != null) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        blockScreenshots();
         loadLocked();
         Native.steady(normalLayout(this));
         Native.start(Native.ABC);
@@ -66,6 +64,7 @@ public class KeyboardService extends InputMethodService implements KeyboardView.
 
     @Override public void onStartInputView(EditorInfo info, boolean restarting) {
         super.onStartInputView(info, restarting);
+        blockScreenshots();
         int type = info.inputType & InputType.TYPE_MASK_CLASS;
         boolean numbers = type == InputType.TYPE_CLASS_NUMBER || type == InputType.TYPE_CLASS_PHONE
                 || type == InputType.TYPE_CLASS_DATETIME;
@@ -76,6 +75,14 @@ public class KeyboardService extends InputMethodService implements KeyboardView.
         // No glow over passwords: it would show a watcher where you pressed.
         view.glow = Prefs.get(this, Prefs.GLOW) && !isPassword(info);
         if (!Prefs.get(this, Prefs.CLIPBOARD)) Native.clipClear();
+    }
+
+    /** Blocks screenshots and screen recording of the keyboard window, unless switched off. */
+    private void blockScreenshots() {
+        Window window = getWindow().getWindow();
+        if (window == null) return;
+        if (Prefs.get(this, Prefs.SECURE)) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
     }
 
     /** QWERTY only if allowed here, switched on in Smart Dock, and App Drawer is still there. */
