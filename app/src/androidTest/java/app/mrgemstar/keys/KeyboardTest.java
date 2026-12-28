@@ -56,23 +56,23 @@ public class KeyboardTest {
                         .showSoftInput(field, 0);
             });
             SystemClock.sleep(500);
-            shown = keyCentre("digit0") != null;
+            shown = keyCentre(0) != null;
         }
         assertTrue("keyboard never appeared", shown);
         SystemClock.sleep(1500); // let it finish sliding in
     }
 
-    /** Screen position of a key, or null while the keyboard is not showing. */
-    private int[] keyCentre(String tag) {
+    /** Screen position of a shuffled slot, or null while the keyboard is not showing. */
+    private int[] keyCentre(int slot) {
         int[][] result = new int[1][];
         instrumentation.runOnMainSync(() -> {
-            View root = KeyboardService.currentView.get();
-            if (root == null || !root.isShown()) return;
-            View key = root.findViewWithTag(tag);
-            if (key.getWidth() == 0 || key.getHeight() == 0) return;
+            View view = KeyboardService.currentView.get();
+            if (view == null || !view.isShown() || view.getHeight() == 0) return;
+            int[] key = Native.centre(slot);
+            if (key == null) return;
             int[] at = new int[2];
-            key.getLocationOnScreen(at);
-            result[0] = new int[] {at[0] + key.getWidth() / 2, at[1] + key.getHeight() / 2};
+            view.getLocationOnScreen(at);
+            result[0] = new int[] {at[0] + key[0], at[1] + key[1]};
         });
         return result[0];
     }
@@ -82,19 +82,19 @@ public class KeyboardTest {
     }
 
     @Test public void digitKeyIsUnpredictable() {
-        Randomness.checkTyped("1234567890", tapKey("digit0", 500));
+        Randomness.checkTyped("1234567890", tapKey(0, 500));
     }
 
     @Test public void letterKeyKeepsChanging() {
-        String typed = tapKey("letter0", 100);
+        String typed = tapKey(10, 100);
         Set<Character> distinct = new HashSet<>();
         for (char c : typed.toCharArray()) distinct.add(c);
         assertTrue("PREDICTABLE: " + typed, distinct.size() >= 15);
     }
 
     /** Taps one key repeatedly and returns the text typed. */
-    private String tapKey(String tag, int taps) {
-        int[] at = keyCentre(tag);
+    private String tapKey(int slot, int taps) {
+        int[] at = keyCentre(slot);
         assertTrue("keyboard disappeared", at != null);
         float x = at[0];
         float y = at[1];

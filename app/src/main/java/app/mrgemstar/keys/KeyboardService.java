@@ -1,40 +1,32 @@
 package app.mrgemstar.keys;
 
-import android.graphics.Color;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.StateListDrawable;
+import android.content.ClipData;
+import android.content.ClipDescription;
+import android.content.ClipboardManager;
 import android.inputmethodservice.InputMethodService;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PersistableBundle;
 import android.os.SystemClock;
+import android.text.InputType;
 import android.view.KeyEvent;
-import android.view.MotionEvent;
 import android.view.View;
 import android.view.Window;
-import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
-import android.widget.Button;
-import android.widget.LinearLayout;
+import android.view.inputmethod.InputConnection;
 
 import java.lang.ref.WeakReference;
-import java.util.ArrayList;
-import java.util.List;
 
-public class KeyboardService extends InputMethodService {
-    private final char[] digits = "1234567890".toCharArray();
-    private final char[] letters = "qwertyuiopasdfghjklzxcvbnm".toCharArray();
-    private final Button[] digitKeys = new Button[10];
-    private final Button[] letterKeys = new Button[26];
-    private final Handler handler = new Handler(Looper.getMainLooper());
-    private final List<Button> allKeys = new ArrayList<>();
-    private Typeface sujeta;
-    private Button capsKey;
-    /** Lets the instrumented test find where the keys are on screen. */
+/** The parts Android only offers to Java: the input method, its text field and the clipboard. */
+public class KeyboardService extends InputMethodService implements KeyboardView.Keys {
+    /** Lets the instrumented test find the keyboard on screen. */
     static WeakReference<View> currentView = new WeakReference<>(null);
-    private boolean caps;
-    private long shuffledAt;
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final ClipboardManager.OnPrimaryClipChangedListener copied = this::remember;
+    private KeyboardView view;
+    private int deleting = -1;
 
     private final Runnable repeatDelete = new Runnable() {
         @Override public void run() {
@@ -43,179 +35,135 @@ public class KeyboardService extends InputMethodService {
         }
     };
 
+    @Override public void onCreate() {
+        super.onCreate();
+        ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).addPrimaryClipChangedListener(copied);
+    }
+
+    @Override public void onDestroy() {
+        ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
+                .removePrimaryClipChangedListener(copied);
+        super.onDestroy();
+    }
+
     @Override public View onCreateInputView() {
         // Block screenshots and screen recording of the keyboard window.
         Window window = getWindow().getWindow();
         if (window != null) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackground(new GlossDrawable());
-        allKeys.clear();
-        // Hide key labels from accessibility services.
-        root.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
-        root.setOnApplyWindowInsetsListener((v, insets) -> {
-            v.setPadding(0, 0, 0, insets.getSystemWindowInsetBottom());
-            return insets;
-        });
-
-        LinearLayout row = row(root);
-        for (int i = 0; i < 10; i++) digitKeys[i] = charKey(row, i, true);
-
-        int next = 0;
-        row = row(root);
-        for (int i = 0; i < 10; i++) letterKeys[next] = charKey(row, next++, false);
-        row = row(root);
-        for (int i = 0; i < 9; i++) letterKeys[next] = charKey(row, next++, false);
-
-        row = row(root);
-        capsKey = key(row, "Caps", 1.6f);
-        onDown(capsKey, () -> { caps = !caps; draw(); });
-        for (int i = 0; i < 7; i++) letterKeys[next] = charKey(row, next++, false);
-        Button backspace = key(row, "\u232B", 1.6f);
-        setUpBackspace(backspace);
-
-        row = row(root);
-        onDown(key(row, "Space", 4f), () -> commit(" "));
-        onDown(key(row, "Enter", 1.3f), () -> sendKeyChar('\n'));
-
-        allKeys.remove(backspace); // Sujeta has no backspace symbol
-        digitKeys[0].setTag("digit0");
-        letterKeys[0].setTag("letter0");
-        currentView = new WeakReference<>(root);
-
-        applyFont();
-        reshuffleAll();
-        return root;
+        Native.start(Native.ABC);
+        view = new KeyboardView(this, this);
+        currentView = new WeakReference<>(view);
+        return view;
     }
 
     @Override public void onStartInputView(EditorInfo info, boolean restarting) {
         super.onStartInputView(info, restarting);
-        if (!restarting) caps = false;
-        applyFont();
-        reshuffleAll();
+        int type = info.inputType & InputType.TYPE_MASK_CLASS;
+        boolean numbers = type == InputType.TYPE_CLASS_NUMBER || type == InputType.TYPE_CLASS_PHONE
+                || type == InputType.TYPE_CLASS_DATETIME;
+        Native.start(restarting ? Native.KEEP : numbers ? Native.NUM : Native.ABC);
+        view.useSujeta(Prefs.get(this, Prefs.SUJETA));
+        // No glow over passwords: it would show a watcher where you pressed.
+        view.glow = Prefs.get(this, Prefs.GLOW) && !isPassword(info);
+        if (!Prefs.get(this, Prefs.CLIPBOARD)) Native.clipClear();
     }
 
     @Override public void onFinishInputView(boolean finishing) {
-        handler.removeCallbacks(repeatDelete);
-        for (Button b : allKeys) b.setPressed(false);
+        release(-1);
+        Native.up(-1);
         super.onFinishInputView(finishing);
     }
 
     @Override public boolean onEvaluateFullscreenMode() { return false; }
 
-    private void applyFont() {
-        Typeface face = Typeface.DEFAULT;
-        if (FontSetting.useSujeta(this)) {
-            if (sujeta == null) sujeta = Typeface.createFromAsset(getAssets(), "sujet___.ttf");
-            face = sujeta;
+    private static boolean isPassword(EditorInfo info) {
+        if (info == null) return false;
+        int type = info.inputType & (InputType.TYPE_MASK_CLASS | InputType.TYPE_MASK_VARIATION);
+        return type == (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD)
+                || type == (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD)
+                || type == (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD)
+                || type == (InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+    }
+
+    /** Keeps a copied text in RAM, unless it looks private. */
+    private void remember() {
+        if (!Prefs.get(this, Prefs.CLIPBOARD)) return;
+        if (isInputViewShown() && isPassword(getCurrentInputEditorInfo())) return;
+        ClipData clip = ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).getPrimaryClip();
+        if (clip == null || clip.getItemCount() == 0) return;
+        ClipDescription about = clip.getDescription();
+        PersistableBundle extras = android.os.Build.VERSION.SDK_INT >= 24 ? about.getExtras() : null;
+        // Password managers mark secrets with this (ClipDescription.EXTRA_IS_SENSITIVE).
+        if (extras != null && extras.getBoolean("android.content.extra.IS_SENSITIVE")) return;
+        CharSequence text = clip.getItemAt(0).getText();
+        if (text == null) return;
+        Native.clipAdd(text.toString());
+        if (view != null) view.invalidate();
+    }
+
+    @Override public void press(int code, int pointer) {
+        InputConnection input = getCurrentInputConnection();
+        if (input == null) return;
+        if (code > 0) {
+            input.commitText(new String(Character.toChars(code)), 1);
+        } else if (code <= Native.CLIP0) {
+            String text = Native.clip(Native.CLIP0 - code);
+            if (text != null) input.commitText(text, 1);
+        } else if (code == Native.DEL) {
+            release(-1);
+            deleting = pointer;
+            sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
+            handler.postDelayed(repeatDelete, 400);
+        } else if (code == Native.ENTER) {
+            enter();
+        } else if (code == Native.LEFT) {
+            move(input, KeyEvent.KEYCODE_DPAD_LEFT);
+        } else if (code == Native.RIGHT) {
+            move(input, KeyEvent.KEYCODE_DPAD_RIGHT);
+        } else if (code == Native.UP) {
+            move(input, KeyEvent.KEYCODE_DPAD_UP);
+        } else if (code == Native.DOWN) {
+            move(input, KeyEvent.KEYCODE_DPAD_DOWN);
+        } else if (code == Native.HOME) {
+            move(input, KeyEvent.KEYCODE_MOVE_HOME);
+        } else if (code == Native.END) {
+            move(input, KeyEvent.KEYCODE_MOVE_END);
+        } else if (code == Native.SELALL) {
+            input.performContextMenuAction(android.R.id.selectAll);
+        } else if (code == Native.CUT) {
+            input.performContextMenuAction(android.R.id.cut);
+        } else if (code == Native.COPY) {
+            input.performContextMenuAction(android.R.id.copy);
+        } else if (code == Native.PASTE) {
+            input.performContextMenuAction(android.R.id.paste);
         }
-        for (Button b : allKeys) b.setTypeface(face);
     }
 
-    private void reshuffleAll() {
-        Shuffler.shuffle(digits);
-        Shuffler.shuffle(letters);
-        draw();
-    }
-
-    private void draw() {
-        if (capsKey == null) return;
-        for (int i = 0; i < 10; i++) digitKeys[i].setText(String.valueOf(digits[i]));
-        for (int i = 0; i < 26; i++) {
-            char c = caps ? Character.toUpperCase(letters[i]) : letters[i];
-            letterKeys[i].setText(String.valueOf(c));
-        }
-        capsKey.setText(caps ? "CAPS" : "Caps");
-        shuffledAt = SystemClock.uptimeMillis();
-    }
-
-    private void commit(String text) {
-        if (getCurrentInputConnection() != null) {
-            getCurrentInputConnection().commitText(text, 1);
+    @Override public void release(int pointer) {
+        if (pointer < 0 || pointer == deleting) {
+            handler.removeCallbacks(repeatDelete);
+            deleting = -1;
         }
     }
 
-    private LinearLayout row(LinearLayout root) {
-        LinearLayout row = new LinearLayout(this);
-        root.addView(row, new LinearLayout.LayoutParams(-1, dp(44)));
-        return row;
+    /** Cursor movement; holds Shift while "Select" is on. */
+    private void move(InputConnection input, int key) {
+        long now = SystemClock.uptimeMillis();
+        int meta = Native.selecting() ? KeyEvent.META_SHIFT_ON | KeyEvent.META_SHIFT_LEFT_ON : 0;
+        input.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, key, 0, meta));
+        input.sendKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, key, 0, meta));
     }
 
-    private Button charKey(LinearLayout row, int index, boolean digit) {
-        Button b = key(row, "", 1f);
-        b.setOnTouchListener((v, e) -> {
-            glow(v, e);
-            // Drop touches made before the current layout appeared.
-            if (e.getActionMasked() == MotionEvent.ACTION_DOWN && e.getEventTime() >= shuffledAt) {
-                commit(((Button) v).getText().toString());
-                Shuffler.shuffle(digit ? digits : letters);
-                draw();
-            }
-            return true;
-        });
-        return b;
-    }
-
-    private void onDown(Button b, Runnable action) {
-        b.setOnTouchListener((v, e) -> {
-            glow(v, e);
-            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) action.run();
-            return true;
-        });
-    }
-
-    private void setUpBackspace(Button b) {
-        b.setOnTouchListener((v, e) -> {
-            glow(v, e);
-            int action = e.getActionMasked();
-            if (action == MotionEvent.ACTION_DOWN) {
-                sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL);
-                handler.postDelayed(repeatDelete, 400);
-            } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) {
-                handler.removeCallbacks(repeatDelete);
-            }
-            return true;
-        });
-    }
-
-    private static void glow(View v, MotionEvent e) {
-        int action = e.getActionMasked();
-        if (action == MotionEvent.ACTION_DOWN) v.setPressed(true);
-        if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) v.setPressed(false);
-    }
-
-    private static GradientDrawable square(int top, int bottom) {
-        return new GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, new int[] {top, bottom});
-    }
-
-    /** A solid square key that glows yellow while held, like old Android. */
-    private Button key(LinearLayout row, String label, float weight) {
-        Button b = new Button(this);
-        StateListDrawable face = new StateListDrawable();
-        face.addState(new int[] {android.R.attr.state_pressed},
-                square(Color.rgb(255, 236, 90), Color.rgb(255, 176, 0)));
-        face.addState(new int[0], square(Color.rgb(250, 250, 250), Color.rgb(170, 170, 170)));
-        b.setBackground(face);
-        b.setStateListAnimator(null); // no Material shadow
-        b.setText(label);
-        b.setAllCaps(false);
-        b.setTextColor(Color.BLACK);
-        b.setTextSize(label.length() > 1 ? 14 : 20);
-        b.setPadding(0, 0, 0, 0);
-        b.setMinWidth(0);
-        b.setMinimumWidth(0);
-        b.setSoundEffectsEnabled(false);
-        b.setHapticFeedbackEnabled(false);
-        b.setFilterTouchesWhenObscured(true);
-        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -1, weight);
-        params.setMargins(dp(2), dp(3), dp(2), dp(3));
-        row.addView(b, params);
-        allKeys.add(b);
-        return b;
-    }
-
-    private int dp(int v) {
-        return Math.round(v * getResources().getDisplayMetrics().density);
+    /** Search, Go, Send and so on where the app asks for it, otherwise a new line. */
+    private void enter() {
+        EditorInfo info = getCurrentInputEditorInfo();
+        int action = info == null ? 0 : info.imeOptions & EditorInfo.IME_MASK_ACTION;
+        if (info != null && action != EditorInfo.IME_ACTION_NONE
+                && action != EditorInfo.IME_ACTION_UNSPECIFIED
+                && (info.imeOptions & EditorInfo.IME_FLAG_NO_ENTER_ACTION) == 0) {
+            getCurrentInputConnection().performEditorAction(action);
+        } else {
+            sendKeyChar('\n');
+        }
     }
 }

@@ -1,7 +1,7 @@
 package app.mrgemstar.keys;
 
 final class Shuffler {
-    static { System.loadLibrary("shuffle"); }
+    static { System.loadLibrary("gemboard"); }
     private Shuffler() {}
     static native void shuffle(char[] keys);
 }

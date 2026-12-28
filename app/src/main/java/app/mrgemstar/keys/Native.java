@@ -1,0 +1,26 @@
+package app.mrgemstar.keys;
+
+import android.graphics.Canvas;
+import android.graphics.Paint;
+
+/** The C core (keyboard.c). Main thread only. */
+final class Native {
+    static { System.loadLibrary("gemboard"); }
+    private Native() {}
+
+    static final int ABC = 0, NUM = 3, KEEP = -1;
+    static final int DEL = -2, ENTER = -3, PANEL = -10, LEFT = -20, RIGHT = -21, UP = -22,
+            DOWN = -23, HOME = -24, END = -25, SELALL = -27, CUT = -28, COPY = -29,
+            PASTE = -30, CLIP0 = -100;
+
+    static native void layout(int width, int height, float density);
+    static native void start(int panel);
+    static native int down(int pointer, float x, float y, long time);
+    static native void up(int pointer);
+    static native boolean selecting();
+    static native int[] centre(int what);
+    static native void clipAdd(String text);
+    static native String clip(int index);
+    static native void clipClear();
+    static native void draw(Canvas canvas, Paint font, Paint plain, boolean glow);
+}
