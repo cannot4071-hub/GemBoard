@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.graphics.Typeface;
+import android.os.Build;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
@@ -40,13 +41,28 @@ final class KeyboardView extends View {
         invalidate();
     }
 
+    /** How much of the bottom of our window the navigation bar covers. */
+    private static int bottomInset(WindowInsets insets) {
+        if (insets == null) return 0;
+        if (Build.VERSION.SDK_INT < 30) return insets.getSystemWindowInsetBottom();
+        return insets.getInsetsIgnoringVisibility(WindowInsets.Type.navigationBars()
+                | WindowInsets.Type.tappableElement()).bottom;
+    }
+
     @Override public WindowInsets onApplyWindowInsets(WindowInsets insets) {
-        inset = insets.getSystemWindowInsetBottom();
+        if (Build.VERSION.SDK_INT < 23) inset = bottomInset(insets);
         requestLayout();
-        return insets;
+        return super.onApplyWindowInsets(insets);
+    }
+
+    @Override protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        requestApplyInsets();
     }
 
     @Override protected void onMeasure(int width, int height) {
+        // Asked from the window each time: a parent view may keep the insets from reaching us.
+        if (Build.VERSION.SDK_INT >= 23) inset = bottomInset(getRootWindowInsets());
         float toolbarAndFiveRows = (36 + 5 * 44) * getResources().getDisplayMetrics().density;
         setMeasuredDimension(MeasureSpec.getSize(width), Math.round(toolbarAndFiveRows) + inset);
     }
