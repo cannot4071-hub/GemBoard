@@ -2,7 +2,7 @@
     <!-- No permissions at all: the keyboard cannot use the network. -->
     <!-- Lets GemBoard see whether App Drawer is installed. This is not a permission. -->
     <queries><package android:name="app.mrgemstar.appdrawer" /></queries>
-    <application android:label="GemBoard" android:allowBackup="false"
+    <application android:label="GemBoard" android:icon="@mipmap/ic_launcher" android:allowBackup="false"
         android:hardwareAccelerated="false">
         <activity android:name=".SetupActivity" android:exported="true"
             android:theme="@android:style/Theme.Black.NoTitleBar">
