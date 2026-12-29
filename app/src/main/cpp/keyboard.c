@@ -614,7 +614,10 @@ FN(void, draw)(JNIEnv *env, jclass cls, jobject canvas, jobject font, jobject pl
     static jmethodID rect, str, save, move, scale, restore, color, size, shade, ascent, descent;
     static jobject face[FACES], lit;
     if (!rect) {
-        jclass c = (*env)->GetObjectClass(env, canvas), p = (*env)->GetObjectClass(env, font);
+        /* Look these up on the base classes. The first canvas may be a subclass with its own
+         * versions, and calling those on another kind of canvas aborts the process. */
+        jclass c = (*env)->FindClass(env, "android/graphics/Canvas");
+        jclass p = (*env)->FindClass(env, "android/graphics/Paint");
         str = (*env)->GetMethodID(env, c, "drawText",
                                   "(Ljava/lang/String;FFLandroid/graphics/Paint;)V");
         save = (*env)->GetMethodID(env, c, "save", "()I");
