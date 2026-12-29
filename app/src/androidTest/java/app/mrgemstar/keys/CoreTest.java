@@ -64,6 +64,39 @@ public class CoreTest {
         });
     }
 
+    @Test public void arrowRowSitsOnTopAndKeepsEdit() {
+        onMain(() -> {
+            Native.layout(1000, 700, 2.5f);
+            Native.arrows(false);
+            Native.start(Native.ABC);
+            int without = Native.centre(Native.PANEL - 4)[1];
+            assertTrue("off by default", Native.centre(Native.LEFT) == null);
+            Native.arrows(true);
+            for (int code : new int[] {Native.LEFT, Native.UP, Native.DOWN, Native.RIGHT}) {
+                assertTrue("wrong code " + code, tap(code) == code);
+                assertTrue("above the toolbar",
+                        Native.centre(code)[1] < Native.centre(Native.PANEL - 4)[1]);
+            }
+            assertTrue("toolbar moved down", Native.centre(Native.PANEL - 4)[1] > without);
+            Native.arrows(false);
+        });
+    }
+
+    @Test public void keyHeightStretchesRowsOnly() {
+        onMain(() -> {
+            Native.layout(1000, 1400, 2.5f);
+            Native.arrows(false);
+            Native.stretch(1);
+            Native.start(Native.ABC);
+            int[] normal = Native.centre(Native.DEL);
+            Native.stretch(2);
+            int[] tall = Native.centre(Native.DEL);
+            assertTrue("same column", tall[0] == normal[0]);
+            assertTrue("twice as far down", Math.abs(tall[1] - 2 * normal[1]) <= 8);
+            Native.stretch(1);
+        });
+    }
+
     @Test public void everyPanelOpens() {
         onMain(() -> {
             Native.layout(1000, 700, 2.5f);
