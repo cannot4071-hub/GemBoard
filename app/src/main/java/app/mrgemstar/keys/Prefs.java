@@ -8,7 +8,8 @@ import android.os.Build;
 final class Prefs {
     static final String SUJETA = "sujeta", GLOW = "glow", CLIPBOARD = "clipboard",
             DOCK = "dock", QWERTY = "qwerty",
-            SECURE = "secure", ARROWS = "arrows", SIZE = "key_height";
+            SECURE = "secure", ARROWS = "arrows", SIZE = "key_height",
+            RETRO = "retro";
 
     private Prefs() {}
 

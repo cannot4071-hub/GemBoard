@@ -16,17 +16,18 @@ public class SetupActivity extends Activity
     /* Keep in step with setup.c. */
     private static final int ENABLE = 1, CHOOSE = 2, SUJETA = 3, GLOW = 4, CLIPBOARD = 5, WIPE = 6,
             DOCK = 7, INFO = 8, SECURE = 9, ARROWS = 10,
-            SIZE = 11, LOCK = 100;
+            SIZE = 11, RETRO = 12, LOCK = 100;
     private static final String[] SWITCHES = {null, null, null,
             Prefs.SUJETA, Prefs.GLOW, Prefs.CLIPBOARD, null, Prefs.DOCK,
-            null, Prefs.SECURE, Prefs.ARROWS};
+            null, Prefs.SECURE, Prefs.ARROWS,
+            null, Prefs.RETRO};
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         int on = 0, locked = 0;
         for (int id = 0; id < SWITCHES.length; id++) {
             if (SWITCHES[id] == null) continue;
-            if (Prefs.get(this, SWITCHES[id], id != DOCK && id != ARROWS)) on |= 1 << id;
+            if (Prefs.get(this, SWITCHES[id], id != DOCK && id != ARROWS && id != RETRO)) on |= 1 << id;
             if (Prefs.get(this, "lock_" + id, false)) locked |= 1 << id;
         }
         if (Prefs.get(this, "lock_" + SIZE, false)) locked |= 1 << SIZE;

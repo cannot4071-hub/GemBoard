@@ -27,6 +27,7 @@ final class Native {
     static native void clipFile(String path);
     static native void steady(boolean on);
     static native void arrows(boolean on);
+    static native void retro(boolean on);
     static native void stretch(float by);
     /** Bit n of "on" and "locked" belongs to the switch with id n. */
     static native View setupScreen(Activity activity, int on, int locked, int keyHeight);
