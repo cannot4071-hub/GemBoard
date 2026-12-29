@@ -49,6 +49,10 @@ static int held[10];                    /* key index + 1 under each pointer */
 static float width, height, dp = 1;
 static int retro;                       /* retro theme: coloured keys and rows */
 static int64_t shuffled_at;
+/* Slide to correct: a letter is typed where the finger lifts, not where it landed. */
+/* sliding: 0 no, 1 types on lift, 2 landed before this layout appeared, so it types only
+ * after moving off the key it started on (never a letter nobody has seen). */
+static int slide, sliding[10], from[10];
 
 typedef struct { jchar text[CLIP_MAX]; int len; int64_t at; } Clip;
 static Clip clips[CLIPS];               /* recent: RAM only, deleted after CLIP_LIFE */
@@ -353,11 +357,17 @@ static void build(void) {
     }
 }
 
+/* Forgets every finger without typing anything. */
+static void drop_touches(void) {
+    memset(held, 0, sizeof held);
+    memset(sliding, 0, sizeof sliding);
+}
+
 static void open_panel(int p) {
     panel = p;
     selecting = 0;
     locked_tab = 0;
-    memset(held, 0, sizeof held);
+    drop_touches();
     for (int g = 0; g < GROUPS; g++) shuffle_group(g);
     build();
     shuffled_at = now(CLOCK_MONOTONIC);
@@ -387,7 +397,7 @@ FN(void, steady)(JNIEnv *env, jclass cls, jboolean on) {
         strcpy(set[g], ORDER[g]);
         shuffle_group(g);
     }
-    memset(held, 0, sizeof held);
+    drop_touches();
     build();
     shuffled_at = now(CLOCK_MONOTONIC);
 }
@@ -396,7 +406,7 @@ FN(void, steady)(JNIEnv *env, jclass cls, jboolean on) {
 FN(void, arrows)(JNIEnv *env, jclass cls, jboolean on) {
     if (arrows == !!on) return;
     arrows = !!on;
-    memset(held, 0, sizeof held);
+    drop_touches();
     if (set[0][0]) build();
 }
 
@@ -404,7 +414,7 @@ FN(void, arrows)(JNIEnv *env, jclass cls, jboolean on) {
 FN(void, stretch)(JNIEnv *env, jclass cls, jfloat by) {
     if (stretch == by) return;
     stretch = by;
-    memset(held, 0, sizeof held);
+    drop_touches();
     if (set[0][0]) build();
 }
 
@@ -427,15 +437,39 @@ static int retro_face(int i) {
     return BLUE;
 }
 
-FN(jint, down)(JNIEnv *env, jclass cls, jint pointer, jfloat x, jfloat y, jlong time) {
+/* The key at a point, or nkeys. The gaps belong to the nearest key, so no tap is lost there. */
+static int key_at(float x, float y) {
     int i = 0;
-    /* The gaps between keys belong to the nearest key, so no tap is lost there. */
     while (i < nkeys && !(x >= keys[i].l - 2 * dp && x < keys[i].r + 2 * dp
             && y >= keys[i].t - 3 * dp && y < keys[i].b + 3 * dp)) i++;
+    return i;
+}
+
+/* Every typed character reshuffles at once, whatever other fingers are doing. */
+static int typed(const Key *k) {
+    int code = k->code, group = k->group;           /* k goes stale at build() */
+    shuffle_group(group);
+    if (group == LETTERS && shift == 1) shift = 0;
+    build();
+    /* Keys that did not move must not reject a fast second finger. */
+    if (!steady) shuffled_at = now(CLOCK_MONOTONIC);
+    return code;
+}
+
+/* The character under a sliding finger, or 0 if it may not type. */
+static int lift(int p) {
+    int i = held[p] - 1, mode = sliding[p];
+    sliding[p] = held[p] = 0;
+    return mode == 1 && i >= 0 && i < nkeys && keys[i].group != FIXED ? typed(&keys[i]) : 0;
+}
+
+FN(jint, down)(JNIEnv *env, jclass cls, jint pointer, jfloat x, jfloat y, jlong time) {
+    int i = key_at(x, y);
     if (i == nkeys || pointer < 0 || pointer >= COUNT(held)) return 0;
     Key k = keys[i];
-    /* Drop touches made before the current layout appeared. */
-    if (k.group != FIXED && time < shuffled_at) return 0;
+    /* A touch made before the current layout appeared types nothing, unless it can slide. */
+    int stale = k.group != FIXED && time < shuffled_at;
+    if (stale && !slide) return 0;
     held[pointer] = i + 1;
 
     if (k.code == SHIFT) {
@@ -459,24 +493,53 @@ FN(jint, down)(JNIEnv *env, jclass cls, jint pointer, jfloat x, jfloat y, jlong 
         lock_clip(LOCK0 - k.code);
         build();
     } else {
-        if (k.group != FIXED) {
-            shuffle_group(k.group);
-            if (k.group == LETTERS && shift == 1) shift = 0;
-            build();
-            /* Keys that did not move must not reject a fast second finger. */
-            if (!steady) shuffled_at = now(CLOCK_MONOTONIC);
+        if (k.group == FIXED) return k.code;
+        if (slide) {
+            sliding[pointer] = stale ? 2 : 1;       /* typed when the finger lifts */
+            from[pointer] = i;
+            return 0;
         }
-        return k.code;
+        return typed(&k);
     }
     return 0;
 }
 
-FN(void, up)(JNIEnv *env, jclass cls, jint pointer) {
-    if (pointer < 0) memset(held, 0, sizeof held);
-    else if (pointer < COUNT(held)) held[pointer] = 0;
+FN(void, slide)(JNIEnv *env, jclass cls, jboolean on) {
+    slide = !!on;
+    drop_touches();
+}
+
+/* Moves the highlight with a sliding finger. */
+FN(void, move)(JNIEnv *env, jclass cls, jint pointer, jfloat x, jfloat y) {
+    if (pointer < 0 || pointer >= COUNT(sliding) || !sliding[pointer]) return;
+    int i = key_at(x, y);
+    if (i != from[pointer]) sliding[pointer] = 1;   /* it has looked and chosen */
+    held[pointer] = i < nkeys && keys[i].group != FIXED ? i + 1 : 0;
+}
+
+/* A new finger has landed: type what an earlier one is on, so fast typing keeps its order. */
+FN(jint, flush)(JNIEnv *env, jclass cls) {
+    for (int p = 0; p < COUNT(sliding); p++) if (sliding[p]) return lift(p);
+    return 0;
+}
+
+/* Returns the character to type, if this finger was sliding. -1 cancels every finger. */
+FN(jint, up)(JNIEnv *env, jclass cls, jint pointer) {
+    int code = 0;
+    if (pointer < 0) drop_touches();
+    else if (pointer < COUNT(held)) {
+        if (sliding[pointer]) code = lift(pointer);
+        else held[pointer] = 0;
+    }
+    return code;
 }
 
 FN(jboolean, selecting)(JNIEnv *env, jclass cls) { return (jboolean) selecting; }
+
+/* The 26 letters in their current order, slot 10 first. For the tests. */
+FN(jstring, letters)(JNIEnv *env, jclass cls) {
+    return (*env)->NewStringUTF(env, set[LETTERS]);
+}
 
 /* Centre of a key: a shuffled slot (>= 0) or a command code (< 0). For the tests. */
 FN(jintArray, centre)(JNIEnv *env, jclass cls, jint what) {

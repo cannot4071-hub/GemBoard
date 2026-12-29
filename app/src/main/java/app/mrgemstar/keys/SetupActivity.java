@@ -16,11 +16,11 @@ public class SetupActivity extends Activity
     /* Keep in step with setup.c. */
     private static final int ENABLE = 1, CHOOSE = 2, SUJETA = 3, GLOW = 4, CLIPBOARD = 5, WIPE = 6,
             DOCK = 7, INFO = 8, SECURE = 9, ARROWS = 10,
-            SIZE = 11, RETRO = 12, LOCK = 100;
+            SIZE = 11, RETRO = 12, SLIDE = 13, SLIDE_INFO = 14, LOCK = 100;
     private static final String[] SWITCHES = {null, null, null,
             Prefs.SUJETA, Prefs.GLOW, Prefs.CLIPBOARD, null, Prefs.DOCK,
             null, Prefs.SECURE, Prefs.ARROWS,
-            null, Prefs.RETRO};
+            null, Prefs.RETRO, Prefs.SLIDE};
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -44,10 +44,11 @@ public class SetupActivity extends Activity
         } else if (id == WIPE) {
             Native.clipClear();
         } else if (id == INFO) {
-            new AlertDialog.Builder(this, AlertDialog.THEME_TRADITIONAL)
-                    .setMessage("To use this feature, you need App Drawer (app.mrgemstar.appdrawer)")
-                    .setPositiveButton("OK", null)
-                    .show();
+            explain("To use this feature, you need App Drawer (app.mrgemstar.appdrawer)");
+        } else if (id == SLIDE_INFO) {
+            explain("Slide onto a key that never shuffles, such as Space, and lift. "
+                    + "Nothing is typed.\n\nThe yellow glow follows your finger. You won\u2019t see "
+                    + "it in password fields or with key glow turned off, though sliding still works.");
         } else if (id >= LOCK) {
             String key = "lock_" + (id - LOCK);
             boolean locked = !Prefs.get(this, key, false);
@@ -55,6 +56,13 @@ public class SetupActivity extends Activity
             ((View) v.getTag()).setEnabled(!locked);
             ((LockLed) v).show(locked);
         }
+    }
+
+    private void explain(String message) {
+        new AlertDialog.Builder(this, AlertDialog.THEME_TRADITIONAL)
+                .setMessage(message)
+                .setPositiveButton("OK", null)
+                .show();
     }
 
     @Override public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {

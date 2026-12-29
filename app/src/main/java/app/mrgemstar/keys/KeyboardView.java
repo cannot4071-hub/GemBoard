@@ -87,11 +87,19 @@ final class KeyboardView extends View {
         int index = e.getActionIndex();
         int pointer = e.getPointerId(index);
         if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN) {
+            int earlier = Native.flush();
+            if (earlier != 0) keys.press(earlier, pointer);
             int code = Native.down(pointer, e.getX(index), e.getY(index), e.getEventTime());
             if (code != 0) keys.press(code, pointer);
         } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) {
-            Native.up(pointer);
+            Native.move(pointer, e.getX(index), e.getY(index));
+            int code = Native.up(pointer);
+            if (code != 0) keys.press(code, pointer);
             keys.release(pointer);
+        } else if (action == MotionEvent.ACTION_MOVE) {
+            for (int i = 0; i < e.getPointerCount(); i++) {
+                Native.move(e.getPointerId(i), e.getX(i), e.getY(i));
+            }
         } else if (action == MotionEvent.ACTION_CANCEL) {
             Native.up(-1);
             keys.release(-1);

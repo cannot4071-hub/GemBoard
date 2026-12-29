@@ -5,7 +5,7 @@
 #include <stdio.h>
 
 /* As in SetupActivity. A lock light's id is LOCK plus its switch's id. */
-enum { ENABLE = 1, CHOOSE, SUJETA, GLOW, CLIPBOARD, WIPE, DOCK, INFO, SECURE, ARROWS, SIZE, RETRO, LOCK = 100 };
+enum { ENABLE = 1, CHOOSE, SUJETA, GLOW, CLIPBOARD, WIPE, DOCK, INFO, SECURE, ARROWS, SIZE, RETRO, SLIDE, SLIDE_INFO, LOCK = 100 };
 enum { LEFT = 3, CENTER_VERTICAL = 16, CENTER_HORIZONTAL = 1, CENTER = 17 };    /* Gravity */
 
 static JNIEnv *env;                     /* main thread, valid during setupScreen only */
@@ -129,7 +129,7 @@ static void key_height(int percent) {
     (*env)->DeleteLocalRef(env, bar);
 }
 
-/* Title, optional info sign, two-position slider, ON or OFF, lock light. */
+/* Title, optional info sign (info is its id, or 0), two-position slider, ON or OFF, lock light. */
 static void on_off(int id, const char *title, int info) {
     int on = (switched >> id) & 1, locked = (held_still >> id) & 1;
     jobject line = widget("android/widget/LinearLayout");
@@ -142,8 +142,9 @@ static void on_off(int id, const char *title, int info) {
     if (info) {
         jobject i = text("\xe2\x93\x98" /* circled i */, 22);
         call(i, "setPadding", "(IIII)V", 0, 0, 0, 0);
-        label(i, "setContentDescription", "About this setting");
-        clickable(i, INFO);
+        label(i, "setContentDescription",
+              info == SLIDE_INFO ? "About slide to correct" : "About Smart Dock layout");
+        clickable(i, info);
         put(line, i, px(36), px(48), 0);
     }
 
@@ -192,8 +193,9 @@ JNIEXPORT jobject JNICALL Java_app_mrgemstar_keys_Native_setupScreen(JNIEnv *e, 
     on_off(GLOW, "Keys glow when pressed", 0);
     on_off(RETRO, "Retro theme", 0);
     key_height(size);
+    on_off(SLIDE, "Slide to correct", SLIDE_INFO);
     on_off(ARROWS, "Arrow keys row", 0);
-    on_off(DOCK, "Use normal layout thru Smart Dock", 1);
+    on_off(DOCK, "Use normal layout thru Smart Dock", INFO);
     on_off(SECURE, "Block screenshots while the keyboard is open", 0);
     on_off(CLIPBOARD, "Clipboard history", 0);
     put(page, text("Recent clips stay in memory and are deleted after 1 hour. "

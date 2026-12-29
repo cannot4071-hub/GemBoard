@@ -18,9 +18,13 @@ final class Native {
     static native void layout(int width, int height, float density);
     static native void start(int panel);
     static native int down(int pointer, float x, float y, long time);
-    static native void up(int pointer);
+    static native int up(int pointer);
+    static native void move(int pointer, float x, float y);
+    static native int flush();
+    static native void slide(boolean on);
     static native boolean selecting();
     static native int[] centre(int what);
+    static native String letters();
     static native void clipAdd(String text);
     static native String clip(int index);
     static native void clipClear();

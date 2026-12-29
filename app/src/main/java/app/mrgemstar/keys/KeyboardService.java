@@ -72,6 +72,7 @@ public class KeyboardService extends InputMethodService implements KeyboardView.
         Native.steady(normalLayout(this));
         view.arrowRow = Prefs.get(this, Prefs.ARROWS, false);
         Native.arrows(view.arrowRow);
+        Native.slide(Prefs.get(this, Prefs.SLIDE));
         Native.retro(Prefs.get(this, Prefs.RETRO, false));
         view.stretch = Prefs.keyHeight(this) / 100f;
         view.requestLayout();

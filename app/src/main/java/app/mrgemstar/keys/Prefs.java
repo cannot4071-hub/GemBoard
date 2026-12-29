@@ -9,7 +9,7 @@ final class Prefs {
     static final String SUJETA = "sujeta", GLOW = "glow", CLIPBOARD = "clipboard",
             DOCK = "dock", QWERTY = "qwerty",
             SECURE = "secure", ARROWS = "arrows", SIZE = "key_height",
-            RETRO = "retro";
+            RETRO = "retro", SLIDE = "slide";
 
     private Prefs() {}
 
