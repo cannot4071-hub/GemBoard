@@ -1,5 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- No permissions at all: the keyboard cannot use the network. -->
+    <!-- No internet: the keyboard cannot use the network. The one permission is for the
+         DRAM counter, and is only asked for when App Drawer is not installed. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- Lets GemBoard see whether App Drawer is installed. This is not a permission. -->
     <queries><package android:name="app.mrgemstar.appdrawer" /></queries>
     <application android:label="GemBoard" android:icon="@mipmap/ic_launcher" android:allowBackup="false"

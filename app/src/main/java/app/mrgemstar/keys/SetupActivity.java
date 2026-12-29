@@ -2,13 +2,16 @@ package app.mrgemstar.keys;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.view.View;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import android.widget.Toast;
 
 /** setup.c builds the screen; this only reacts to taps and sliders. */
 public class SetupActivity extends Activity
@@ -16,18 +19,19 @@ public class SetupActivity extends Activity
     /* Keep in step with setup.c. */
     private static final int ENABLE = 1, CHOOSE = 2, SUJETA = 3, GLOW = 4, CLIPBOARD = 5, WIPE = 6,
             DOCK = 7, INFO = 8, SECURE = 9, ARROWS = 10,
-            SIZE = 11, RETRO = 12, SLIDE = 13, SLIDE_INFO = 14, LOCK = 100;
+            SIZE = 11, RETRO = 12, SLIDE = 13, SLIDE_INFO = 14, MEMORY = 15, LOCK = 100;
     private static final String[] SWITCHES = {null, null, null,
             Prefs.SUJETA, Prefs.GLOW, Prefs.CLIPBOARD, null, Prefs.DOCK,
             null, Prefs.SECURE, Prefs.ARROWS,
-            null, Prefs.RETRO, Prefs.SLIDE};
+            null, Prefs.RETRO, Prefs.SLIDE,
+            null, Prefs.MEMORY};
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         int on = 0, locked = 0;
         for (int id = 0; id < SWITCHES.length; id++) {
             if (SWITCHES[id] == null) continue;
-            if (Prefs.get(this, SWITCHES[id], id != DOCK && id != ARROWS && id != RETRO)) on |= 1 << id;
+            if (Prefs.get(this, SWITCHES[id], id != DOCK && id != ARROWS && id != RETRO && id != MEMORY)) on |= 1 << id;
             if (Prefs.get(this, "lock_" + id, false)) locked |= 1 << id;
         }
         if (Prefs.get(this, "lock_" + SIZE, false)) locked |= 1 << SIZE;
@@ -58,6 +62,22 @@ public class SetupActivity extends Activity
         }
     }
 
+    /* Only without App Drawer: GemBoard then draws the counter itself. */
+    private void askToDraw() {
+        Uri us = Uri.parse("package:" + getPackageName());
+        try {
+            startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, us));
+        } catch (ActivityNotFoundException missing) {
+            Toast.makeText(this, "This phone cannot allow drawing over apps",
+                    Toast.LENGTH_LONG).show();
+        }
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        DramCounter.apply(this, false); // picks up a permission just granted
+    }
+
     private void explain(String message) {
         new AlertDialog.Builder(this, AlertDialog.THEME_TRADITIONAL)
                 .setMessage(message)
@@ -76,7 +96,12 @@ public class SetupActivity extends Activity
             ((TextView) bar.getTag()).setText(on ? "ON" : "OFF");
             Prefs.set(this, SWITCHES[id], on);
         }
-        if (id == DOCK) {
+        if (id == MEMORY) {
+            if (on && !DramCounter.appDrawerInstalled(this) && !DramCounter.canDraw(this)) {
+                askToDraw();
+            }
+            DramCounter.apply(this, true);
+        } else if (id == DOCK) {
             if (!on) Prefs.set(this, Prefs.QWERTY, false); // next time starts shuffled
             KeyboardService.layoutChanged(getApplicationContext());
         } else {

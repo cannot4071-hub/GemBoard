@@ -41,12 +41,12 @@ jobs:
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk "dist/gemboard-$VERSION$SUFFIX.apk"
           "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" verify --print-certs dist/*.apk
-      - name: The keyboard must ask for no permissions (so it cannot use the network)
+      - name: Only the counter's overlay permission is allowed (so no network)
         run: |
           aapt2=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/aapt2
           out=$("$aapt2" dump permissions dist/*.apk)
           echo "$out"
-          if grep -q uses-permission <<<"$out"; then exit 1; fi
+          if grep uses-permission <<<"$out" | grep -v android.permission.SYSTEM_ALERT_WINDOW; then exit 1; fi
       - name: Native library must use only the system CSPRNG
         run: bash ci/check-rng.sh
       - name: Upload the APK for users

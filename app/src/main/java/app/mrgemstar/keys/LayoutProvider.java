@@ -9,14 +9,20 @@ import android.os.Bundle;
 import android.os.Process;
 
 /**
- * The door for App Drawer's Smart Dock switch. It offers two calls, "get" and "set" (with
- * "on" or "off"), and holds no data. Only App Drawer is answered.
+ * The door for App Drawer's Smart Dock switch. It offers "get", "set" (with "on" or "off")
+ * and "memory" for the DRAM counter, and holds no data. Only App Drawer is answered.
  */
 public class LayoutProvider extends ContentProvider {
     static final String APP_DRAWER = "app.mrgemstar.appdrawer";
 
     @Override public Bundle call(String method, String arg, Bundle extras) {
         requireAppDrawer();
+        if ("memory".equals(method)) {
+            Bundle answer = new Bundle();
+            boolean on = Prefs.get(getContext(), Prefs.MEMORY, false);
+            answer.putInt("kb", on ? DramCounter.kb() : -1);
+            return answer;
+        }
         boolean enabled = Prefs.get(getContext(), Prefs.DOCK, false);
         if (enabled && "set".equals(method)) {
             Prefs.set(getContext(), Prefs.QWERTY, "on".equals(arg));

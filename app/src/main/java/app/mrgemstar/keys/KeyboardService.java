@@ -47,6 +47,7 @@ public class KeyboardService extends InputMethodService implements KeyboardView.
     }
 
     @Override public void onDestroy() {
+        DramCounter.remove();
         ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE))
                 .removePrimaryClipChangedListener(copied);
         super.onDestroy();
@@ -73,6 +74,7 @@ public class KeyboardService extends InputMethodService implements KeyboardView.
         view.arrowRow = Prefs.get(this, Prefs.ARROWS, false);
         Native.arrows(view.arrowRow);
         Native.slide(Prefs.get(this, Prefs.SLIDE));
+        DramCounter.apply(this, false);
         Native.retro(Prefs.get(this, Prefs.RETRO, false));
         view.stretch = Prefs.keyHeight(this) / 100f;
         view.requestLayout();
