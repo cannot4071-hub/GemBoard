@@ -20,7 +20,8 @@ enum { SHIFT = -1, DEL = -2, ENTER = -3, PANEL = -10,
        SELECT = -26, SELALL = -27, CUT = -28, COPY = -29, PASTE = -30,
        WIPE = -31, RECENT_TAB = -32, LOCKED_TAB = -33,
        CLIP0 = -100, KEPT0 = -120, LOCK0 = -200, UNLOCK0 = -220 };
-enum { PLAIN, HELD, KEPT };                 /* how a key is painted */
+enum { PLAIN, HELD, KEPT,                   /* how a key is painted */
+       DARK, RED, BLUE, TAN, FACES };       /* the last four: retro theme only */
 #define KEPT_AT (CLIP0 - KEPT0)             /* clip(i): locked clips start here */
 enum { DIGITS, LETTERS, MARKS1, MARKS2, GROUPS, FIXED = -1 };
 
@@ -46,6 +47,7 @@ static int arrows;                      /* extra row of arrow keys above the too
 static float stretch = 1;               /* key height setting: 1 is normal, 2 is double */
 static int held[10];                    /* key index + 1 under each pointer */
 static float width, height, dp = 1;
+static int retro;                       /* retro theme: coloured keys and rows */
 static int64_t shuffled_at;
 
 typedef struct { jchar text[CLIP_MAX]; int len; int64_t at; } Clip;
@@ -406,6 +408,25 @@ FN(void, stretch)(JNIEnv *env, jclass cls, jfloat by) {
     if (set[0][0]) build();
 }
 
+FN(void, retro)(JNIEnv *env, jclass cls, jboolean on) { retro = !!on; }
+
+/* The retro colour of key i, chosen by what the key does. */
+static int retro_face(int i) {
+    const Key *k = &keys[i];
+    int c = k->code, toolbar = arrows ? 4 : 0;          /* index of its first key */
+    if (k->style != PLAIN) return k->style;             /* current tab, locked clip */
+    if (i >= toolbar && i < toolbar + 5) return PLAIN;
+    if (c == RECENT_TAB || c == LOCKED_TAB) return PLAIN;
+    if (c <= LEFT && c >= END) return DARK;             /* arrows, Home, End */
+    if (c <= SELECT && c >= PASTE) return BLUE;         /* editing commands */
+    if (c <= CLIP0 && c > LOCK0) return BLUE;           /* clips */
+    if (c <= ' ') return TAN;                           /* other commands, Space */
+    if (panel == EMOJI) return BLUE;
+    if (c >= '0' && c <= '9') return RED;
+    if ((c == ',' || c == '.') && k->group == FIXED && panel != NUM) return TAN;
+    return BLUE;
+}
+
 FN(jint, down)(JNIEnv *env, jclass cls, jint pointer, jfloat x, jfloat y, jlong time) {
     int i = 0;
     /* The gaps between keys belong to the nearest key, so no tap is lost there. */
@@ -528,7 +549,7 @@ static jobject gradient(JNIEnv *env, int top, int low) {
 
 FN(void, draw)(JNIEnv *env, jclass cls, jobject canvas, jobject font, jobject plain, jboolean glow) {
     static jmethodID rect, str, save, move, scale, restore, color, size, shade, ascent, descent;
-    static jobject face[3], lit;
+    static jobject face[FACES], lit;
     if (!rect) {
         jclass c = (*env)->GetObjectClass(env, canvas), p = (*env)->GetObjectClass(env, font);
         str = (*env)->GetMethodID(env, c, "drawText",
@@ -547,15 +568,35 @@ FN(void, draw)(JNIEnv *env, jclass cls, jobject canvas, jobject font, jobject pl
         face[PLAIN] = gradient(env, (int) 0xfffafafa, (int) 0xffaaaaaa);
         face[HELD] = gradient(env, (int) 0xffffec5a, (int) 0xffffb000);
         face[KEPT] = gradient(env, (int) 0xffd9ffcc, (int) 0xff74bd5c);
+        face[DARK] = gradient(env, (int) 0xff050505, (int) 0xff545454);
+        face[RED] = gradient(env, (int) 0xfffcf5f5, (int) 0xffd68080);
+        face[BLUE] = gradient(env, (int) 0xffaedaf7, (int) 0xff5b8dab);
+        face[TAN] = gradient(env, (int) 0xfffbf8f5, (int) 0xffc0a28b);
         rect = (*env)->GetMethodID(env, c, "drawRect", "(FFFFLandroid/graphics/Paint;)V");
         (*env)->DeleteLocalRef(env, c);
         (*env)->DeleteLocalRef(env, p);
+    }
+    if (retro) {
+        /* A coloured strip behind each row: arrows, toolbar, five rows, then the rest. */
+        int typing = panel == ABC || panel == SYM;
+        float top = 0;
+        for (int row = arrows ? -1 : 0; row <= 6; row++) {
+            int colour = (int) (row == -1 ? 0xffafafaf : row == 0 ? 0xff454547
+                    : row == 1 && typing ? 0xff551b1b : row == 2 && typing ? 0xff000b28
+                    : row == 6 ? 0xff250b08 : 0xff000000);
+            float low = row == 6 ? top + 500 * dp : top + (row > 0 ? 44 : 36) * dp * stretch;
+            (*env)->CallVoidMethod(env, font, color, colour);
+            (*env)->CallVoidMethod(env, canvas, rect, 0.0, top, width, low, font);
+            top = low;
+        }
     }
     for (int i = 0; i < nkeys; i++) {
         const Key *k = &keys[i];
         int down = 0;
         for (int p = 0; p < COUNT(held); p++) down |= held[p] == i + 1;
-        lit = down && glow ? face[HELD] : face[k->style];
+        int look = down && glow ? HELD : retro ? retro_face(i) : k->style;
+        int ink = (int) (look == DARK ? 0xffffffff : 0xff000000);
+        lit = face[look];
 
         (*env)->CallVoidMethod(env, font, color, (int) 0xff000000);
         jobject old = (*env)->CallObjectMethod(env, font, shade, lit);
@@ -575,7 +616,7 @@ FN(void, draw)(JNIEnv *env, jclass cls, jobject canvas, jobject font, jobject pl
         for (int line = 0; line < (k->note_len ? 2 : 1); line++) {
             float px = (line ? 10 : k->len > 2 ? 14 : 20) * dp;
             jobject pen = line ? plain : paint;
-            (*env)->CallVoidMethod(env, pen, color, (int) 0xff000000);
+            (*env)->CallVoidMethod(env, pen, color, ink);
             (*env)->CallVoidMethod(env, pen, size, px);
             float middle = k->note_len ? cy + (line ? 9 : -6) * dp : cy;
             float y = middle - ((*env)->CallFloatMethod(env, pen, ascent)

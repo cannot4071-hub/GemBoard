@@ -5,7 +5,7 @@
 #include <stdio.h>
 
 /* As in SetupActivity. A lock light's id is LOCK plus its switch's id. */
-enum { ENABLE = 1, CHOOSE, SUJETA, GLOW, CLIPBOARD, WIPE, DOCK, INFO, SECURE, ARROWS, SIZE, LOCK = 100 };
+enum { ENABLE = 1, CHOOSE, SUJETA, GLOW, CLIPBOARD, WIPE, DOCK, INFO, SECURE, ARROWS, SIZE, RETRO, LOCK = 100 };
 enum { LEFT = 3, CENTER_VERTICAL = 16, CENTER_HORIZONTAL = 1, CENTER = 17 };    /* Gravity */
 
 static JNIEnv *env;                     /* main thread, valid during setupScreen only */
@@ -190,6 +190,7 @@ JNIEXPORT jobject JNICALL Java_app_mrgemstar_keys_Native_setupScreen(JNIEnv *e, 
     put(page, field, -1, -2, 0);
     on_off(SUJETA, "Use Sujeta font", 0);
     on_off(GLOW, "Keys glow when pressed", 0);
+    on_off(RETRO, "Retro theme", 0);
     key_height(size);
     on_off(ARROWS, "Arrow keys row", 0);
     on_off(DOCK, "Use normal layout thru Smart Dock", 1);
