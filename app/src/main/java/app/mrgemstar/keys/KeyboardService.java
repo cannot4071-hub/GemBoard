@@ -70,6 +70,11 @@ public class KeyboardService extends InputMethodService implements KeyboardView.
                 || type == InputType.TYPE_CLASS_DATETIME;
         loadLocked();
         Native.steady(normalLayout(this));
+        view.arrowRow = Prefs.get(this, Prefs.ARROWS, false);
+        Native.arrows(view.arrowRow);
+        view.stretch = Prefs.keyHeight(this) / 100f;
+        view.requestLayout();
+        view.invalidate();
         Native.start(restarting ? Native.KEEP : numbers ? Native.NUM : Native.ABC);
         view.useSujeta(Prefs.get(this, Prefs.SUJETA));
         // No glow over passwords: it would show a watcher where you pressed.
