@@ -9,8 +9,8 @@ android {
         applicationId 'app.mrgemstar.keys'
         minSdk 21      // Android 5.0
         targetSdk 37   // Android 17
-        versionCode 6
-        versionName '1.0.0.0-rc6'
+        versionCode 7
+        versionName '1.0.0.0-rc7'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
     signingConfigs {
