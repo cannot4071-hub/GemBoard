@@ -2,9 +2,10 @@
  * text, the old grey buttons, and ON/OFF sliders with a red or green lock light. */
 #include <jni.h>
 #include <stdarg.h>
+#include <stdio.h>
 
 /* As in SetupActivity. A lock light's id is LOCK plus its switch's id. */
-enum { ENABLE = 1, CHOOSE, SUJETA, GLOW, CLIPBOARD, WIPE, DOCK, INFO, SECURE, LOCK = 100 };
+enum { ENABLE = 1, CHOOSE, SUJETA, GLOW, CLIPBOARD, WIPE, DOCK, INFO, SECURE, ARROWS, SIZE, LOCK = 100 };
 enum { LEFT = 3, CENTER_VERTICAL = 16, CENTER_HORIZONTAL = 1, CENTER = 17 };    /* Gravity */
 
 static JNIEnv *env;                     /* main thread, valid during setupScreen only */
@@ -77,6 +78,57 @@ static void button(int id, const char *s) {
     put(page, b, -2, -2, 0);
 }
 
+/* The red or green light that locks a slider. */
+static void lock_light(int id, jobject bar, int locked, jobject line) {
+    jobject led = widget("app/mrgemstar/keys/LockLed");
+    call(led, "show", "(Z)V", locked);
+    call(led, "setTag", "(Ljava/lang/Object;)V", bar);
+    clickable(led, LOCK + id);
+    put(line, led, px(48), -2, 0);
+    (*env)->DeleteLocalRef(env, led);
+}
+
+/* A slider with its ON/OFF or percentage beside it. */
+static jobject slider(int id, const char *title, int max, int at, jobject state) {
+    int locked = (held_still >> id) & 1;
+    jobject bar = widget("android/widget/SeekBar");
+    call(bar, "setMax", "(I)V", max);
+    call(bar, "setProgress", "(I)V", at);
+    call(bar, "setPadding", "(IIII)V", px(16), px(12), px(16), px(12));
+    call(bar, "setId", "(I)V", id);
+    call(bar, "setTag", "(Ljava/lang/Object;)V", state);
+    call(bar, "setEnabled", "(Z)V", !locked);
+    label(bar, "setContentDescription", title);
+    call(bar, "setOnSeekBarChangeListener",
+         "(Landroid/widget/SeekBar$OnSeekBarChangeListener;)V", activity);
+    return bar;
+}
+
+/* Key height, 100% to 200% in steps of 10. The title has its own line: room to drag. */
+static void key_height(int percent) {
+    const char *title = "Keyboard key height";
+    jobject name = text(title, 16);
+    call(name, "setGravity", "(I)V", LEFT);
+    call(name, "setPadding", "(IIII)V", px(12), px(24), px(12), 0);
+    put(page, name, -1, -2, 0);
+
+    char now[8];
+    snprintf(now, sizeof now, "%d%%", percent);
+    jobject line = widget("android/widget/LinearLayout");
+    call(line, "setGravity", "(I)V", CENTER_VERTICAL);
+    jobject state = text(now, 16);
+    jobject bar = slider(SIZE, title, 10, (percent - 100) / 10, state);
+    put(line, bar, 0, -2, 1);
+    put(line, state, px(72), -2, 0);
+    lock_light(SIZE, bar, (held_still >> SIZE) & 1, line);
+    put(page, line, -1, -2, 0);
+
+    (*env)->DeleteLocalRef(env, line);
+    (*env)->DeleteLocalRef(env, name);
+    (*env)->DeleteLocalRef(env, state);
+    (*env)->DeleteLocalRef(env, bar);
+}
+
 /* Title, optional info sign, two-position slider, ON or OFF, lock light. */
 static void on_off(int id, const char *title, int info) {
     int on = (switched >> id) & 1, locked = (held_still >> id) & 1;
@@ -96,31 +148,16 @@ static void on_off(int id, const char *title, int info) {
     }
 
     jobject state = text(on ? "ON" : "OFF", 16);
-    jobject bar = widget("android/widget/SeekBar");
-    call(bar, "setMax", "(I)V", 1);
-    call(bar, "setProgress", "(I)V", on);
-    call(bar, "setPadding", "(IIII)V", px(16), px(12), px(16), px(12));
-    call(bar, "setId", "(I)V", id);
-    call(bar, "setTag", "(Ljava/lang/Object;)V", state);
-    call(bar, "setEnabled", "(Z)V", !locked);
-    label(bar, "setContentDescription", title);
-    call(bar, "setOnSeekBarChangeListener",
-         "(Landroid/widget/SeekBar$OnSeekBarChangeListener;)V", activity);
+    jobject bar = slider(id, title, 1, on, state);
     put(line, bar, px(96), -2, 0);
     put(line, state, px(56), -2, 0);
-
-    jobject led = widget("app/mrgemstar/keys/LockLed");
-    call(led, "show", "(Z)V", locked);
-    call(led, "setTag", "(Ljava/lang/Object;)V", bar);
-    clickable(led, LOCK + id);
-    put(line, led, px(48), -2, 0);
+    lock_light(id, bar, locked, line);
     put(page, line, -1, -2, 0);
 
     (*env)->DeleteLocalRef(env, line);
     (*env)->DeleteLocalRef(env, name);
     (*env)->DeleteLocalRef(env, state);
     (*env)->DeleteLocalRef(env, bar);
-    (*env)->DeleteLocalRef(env, led);
 }
 
 static float density(void) {
@@ -135,7 +172,7 @@ static float density(void) {
 }
 
 JNIEXPORT jobject JNICALL Java_app_mrgemstar_keys_Native_setupScreen(JNIEnv *e, jclass cls,
-        jobject owner, jint on, jint locked) {
+        jobject owner, jint on, jint locked, jint size) {
     env = e;
     activity = owner;
     switched = on;
@@ -153,6 +190,8 @@ JNIEXPORT jobject JNICALL Java_app_mrgemstar_keys_Native_setupScreen(JNIEnv *e, 
     put(page, field, -1, -2, 0);
     on_off(SUJETA, "Use Sujeta font", 0);
     on_off(GLOW, "Keys glow when pressed", 0);
+    key_height(size);
+    on_off(ARROWS, "Arrow keys row", 0);
     on_off(DOCK, "Use normal layout thru Smart Dock", 1);
     on_off(SECURE, "Block screenshots while the keyboard is open", 0);
     on_off(CLIPBOARD, "Clipboard history", 0);

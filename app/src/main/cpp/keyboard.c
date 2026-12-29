@@ -24,7 +24,7 @@ enum { PLAIN, HELD, KEPT };                 /* how a key is painted */
 #define KEPT_AT (CLIP0 - KEPT0)             /* clip(i): locked clips start here */
 enum { DIGITS, LETTERS, MARKS1, MARKS2, GROUPS, FIXED = -1 };
 
-#define MAX_KEYS 48
+#define MAX_KEYS 52                  /* the letters panel (48) plus the arrow row */
 #define CLIPS 8
 #define CLIP_MAX 2000
 #define CLIP_LIFE (60 * 60 * 1000LL)    /* one hour */
@@ -42,6 +42,8 @@ static char set[GROUPS][27];
 static Key keys[MAX_KEYS];
 static int nkeys, panel, shift, selecting;
 static int steady;                      /* normal QWERTY: nothing is shuffled */
+static int arrows;                      /* extra row of arrow keys above the toolbar */
+static float stretch = 1;               /* key height setting: 1 is normal, 2 is double */
 static int held[10];                    /* key index + 1 under each pointer */
 static float width, height, dp = 1;
 static int64_t shuffled_at;
@@ -167,14 +169,16 @@ static void unlock_clip(int i) {
 
 /* ---- layout ---- */
 
-/* Appends a key covering [x, x + w) tenths of the given row (row 0 is the toolbar). */
+/* Appends a key covering [x, x + w) tenths of the given row (row 0 is the toolbar,
+ * row -1 the arrow row, which pushes everything else down when it is on). */
 static Key *add(int row, float x, float w, int code) {
     Key *k = &keys[nkeys++];
-    float unit = width / 10, top = row ? (36 + 44 * (row - 1)) * dp : 0;
+    float unit = width / 10, high = row > 0 ? 44 : 36;
+    float top = ((row > 0 ? 36 + 44 * (row - 1) : 0) + (arrows && row >= 0 ? 36 : 0)) * dp * stretch;
     k->l = x * unit + 2 * dp;
     k->r = (x + w) * unit - 2 * dp;
     k->t = top + 3 * dp;
-    k->b = top + (row ? 44 : 36) * dp - 3 * dp;
+    k->b = top + high * dp * stretch - 3 * dp;
     k->code = code;
     k->group = FIXED;
     k->slot = -1;
@@ -260,6 +264,12 @@ static void clip_cell(int i, const Clip *c, int locked) {
 
 static void build(void) {
     nkeys = 0;
+    if (arrows) {
+        sign(-1, 0, 2.5f, LEFT, 0x2190);
+        sign(-1, 2.5f, 2.5f, UP, 0x2191);
+        sign(-1, 5, 2.5f, DOWN, 0x2193);
+        sign(-1, 7.5f, 2.5f, RIGHT, 0x2192);
+    }
     tab(0, 0, 2, PANEL - ABC, "ABC", panel == ABC);
     tab(0, 2, 2, PANEL - NUM, "123", panel == NUM || panel == SYM || panel == SYM2);
     tab(0, 4, 2, PANEL - EDIT, "Edit", panel == EDIT);
@@ -378,6 +388,22 @@ FN(void, steady)(JNIEnv *env, jclass cls, jboolean on) {
     memset(held, 0, sizeof held);
     build();
     shuffled_at = now(CLOCK_MONOTONIC);
+}
+
+/* Shows or hides the arrow row. */
+FN(void, arrows)(JNIEnv *env, jclass cls, jboolean on) {
+    if (arrows == !!on) return;
+    arrows = !!on;
+    memset(held, 0, sizeof held);
+    if (set[0][0]) build();
+}
+
+/* Makes every row taller. Letters keep their size. */
+FN(void, stretch)(JNIEnv *env, jclass cls, jfloat by) {
+    if (stretch == by) return;
+    stretch = by;
+    memset(held, 0, sizeof held);
+    if (set[0][0]) build();
 }
 
 FN(jint, down)(JNIEnv *env, jclass cls, jint pointer, jfloat x, jfloat y, jlong time) {
